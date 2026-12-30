@@ -1,0 +1,10 @@
+{
+  "what": "An ambient tape loop machine. Four loops of up to 16 steps, each with its own length, speed and sound, slowly drift out of phase. Sine, piano, marimba and bowed breath, plus your own samples over USB. Six effects in any order, from reverb to tape simulation, with arpeggiator, filter and LFO.",
+  "displayname": "TAPES",
+  "author": "Bread Board Music",
+  "kinds": ["groove"],
+  "image": "docs/card.png",
+  "color": "#E8553A",
+  "sounds": "CC0: Versilian Community Sample Library (VCSL)",
+  "verify": "hub-5ff1feac"
+}

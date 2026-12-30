@@ -1,0 +1,16 @@
+{
+  "sources": ["web/emu/tapes_web.c"],
+  "include": ["firmware/src", "firmware/gen"],
+  "define": ["APP_VER=\"2.0\""],
+  "flags": ["-std=gnu99", "-Wno-unused-function"],
+  "stack": 1048576,
+  "web": {},
+  "device": {
+    "build": "dinghy",
+    "name": "tapes",
+    "product": "FM-1_9420",
+    "sources": ["firmware/src/tapes.c"],
+    "define": ["APP_VER=\"2.0\""],
+    "loaderFlags": ["-DLDR_NAME=\"TAPES\"", "-DLDR_COLOUR=0x5EF9u"]
+  }
+}
