@@ -8,7 +8,7 @@
   "device": {
     "build": "dinghy",
     "name": "tapes",
-    "product": "FM-1_9420",
+    "product": "FM-1_746020000",
     "sources": ["firmware/src/tapes.c"],
     "define": ["APP_VER=\"2.0\""],
     "loaderFlags": ["-DLDR_NAME=\"TAPES\"", "-DLDR_COLOUR=0x5EF9u"]
