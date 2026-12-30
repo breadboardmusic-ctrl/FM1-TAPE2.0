@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Carica i tuoi campioni in TAPES</title>
+<style>
+@CSS@</style>
+</head>
+<body><main>
+<h1>Carica i tuoi campioni in TAPES</h1>
+<p>Scegli i file audio e scarica il nuovo <b>tapes.zip</b>. Poi caricalo in FM-1 Studio con LOAD. I file restano sul tuo computer: questa pagina non invia nulla.</p>
+<label id="drop"><input type="file" id="files" accept="audio/*,.wav,.aif,.aiff,.mp3,.flac,.ogg,.m4a" multiple>Trascina qui i file audio, oppure clicca per sceglierli<br><span class="soft">WAV, MP3, FLAC e gli altri formati che il tuo browser legge</span></label>
+<div id="list"></div>
+<div class="check"><label class="check"><input type="checkbox" id="piano" checked> Tieni GRANDPIANO</label><label class="check"><input type="checkbox" id="marimba" checked> Tieni MARIMBA</label><label class="check"><input type="checkbox" id="breath" checked> Tieni BOWED BREATH</label></div>
+<div id="space"><div id="bar"><div id="fill"></div></div><div class="soft" id="used"></div></div>
+<p style="margin-top:20px"><button class="main" id="make" disabled>Scarica tapes.zip</button></p>
+<div id="msg" role="status"></div>
+</main>
+<script>
+const PROJECT='@PROJECT@', ROOM=@ROOM@, PIANO=@PIANO@, MARIMBA=@MARIMBA@, BREATH=@BREATH@;   // bytes
+const $=id=>document.getElementById(id), items=[];
+@AUDIO@
+let project=null;
+
+const bytesOf=rawBytes;
+function total(){return ($('piano').checked?PIANO:0)+($('marimba').checked?MARIMBA:0)+($('breath').checked?BREATH:0)+items.reduce((s,i)=>s+bytesOf(i)+8,0);}
+function free(){return ROOM-total();}
+function refresh(){
+  const t=total(),over=t>ROOM;
+  $('space').className=over?'over':'';
+  $('fill').style.width=Math.min(100,100*t/ROOM)+'%';
+  $('used').textContent=Math.ceil(t/1024)+' KB usati su '+Math.floor(ROOM/1024)+' KB'+(over?'. Troppo: accorcia un campione, scegli una qualità più bassa o togli un suono.':'');
+  $('used').classList.toggle('bad',over);
+  $('make').disabled=over||!project||!(items.length||$('piano').checked||$('marimba').checked||$('breath').checked);
+  items.forEach(i=>{i.info.textContent=(i.sec).toFixed(2).replace('.',',')+' s, '+Math.ceil(bytesOf(i)/1024)+' KB';});
+}
+function cString(b){
+  const lines=[];let l='';
+  for(let i=0;i<b.length;i++){
+    const v=b[i],nx=b[i+1]??0;
+    l+=v>=32&&v<127&&v!==34&&v!==63&&v!==92?String.fromCharCode(v):'\\'+(nx>=48&&nx<56?v.toString(8).padStart(3,'0'):v.toString(8));
+    if(l.length>150){lines.push('"'+l+'"');l='';}
+  }
+  if(l)lines.push('"'+l+'"');
+  return lines.join('\n');
+}
+async function header(){
+  let h='/* Your own sounds, made by carica-campioni.html. zone_t is in firmware/src/sample.h */\n',list=[];
+  if(!$('piano').checked)h+='#define NO_GRANDPIANO\n';
+  if(!$('marimba').checked)h+='#define NO_MARIMBA\n';
+  if(!$('breath').checked)h+='#define NO_BOWED_BREATH\n';
+  for(let i=0;i<items.length;i++){
+    const it=items[i],r=await render(it);
+    h+=`static const uint8_t USR_${i}[${r.out.length+1}] __attribute__((aligned(4))) =\n${cString(r.out)};\n`+
+       `static const zone_t ZONE_USR_${i}[1] = {{USR_${i}, ${r.n}, ${r.loop}, ${Math.round(r.rate/44100*65536)}, 0, ${it.root}, 127, ${r.bits===16?'SMP_PCM16':'SMP_MULAW'}, ${r.ch}}};\n`;
+    list.push(`{"${it.name}", ZONE_USR_${i}, 1},`);
+  }
+  return h+'#define USER_SOUNDS '+list.join(' ')+'\n';
+}
+
+function say(t,bad){$('msg').textContent=t&&bad&&$('msg').className?$('msg').textContent+'\n'+t:t;$('msg').className=bad?'bad':'';}   // (several files, several lines)
+$('files').onchange=async e=>{say('');const l=[...e.target.files];for(const f of l)await add(f);e.target.value='';};
+$('drop').ondragover=e=>{e.preventDefault();$('drop').classList.add('over');};
+$('drop').ondragleave=()=>$('drop').classList.remove('over');
+$('drop').ondrop=async e=>{e.preventDefault();$('drop').classList.remove('over');say('');for(const f of [...e.dataTransfer.files])await add(f);};
+$('piano').onchange=$('marimba').onchange=$('breath').onchange=refresh;
+$('make').onclick=async()=>{
+  $('make').disabled=true;say('Preparo i campioni…');
+  try{
+    const files={...project,'firmware/gen/user_samples.h':await header()},a=document.createElement('a');
+    a.href=URL.createObjectURL(zip(files));a.download='tapes.zip';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+    say('Fatto. In FM-1 Studio premi LOAD e scegli tapes.zip. Sul synth premi HOME e gira PRESETS.');
+  }catch(e){say('Non è riuscito: '+e.message,1);}
+  refresh();
+};
+(async()=>{
+  const b=Uint8Array.from(atob(PROJECT),c=>c.charCodeAt(0));
+  project=JSON.parse(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
+  refresh();
+})().catch(()=>say('Questo browser è troppo vecchio: usa una versione recente di Chrome o Edge.',1));
+</script>
+</body></html>

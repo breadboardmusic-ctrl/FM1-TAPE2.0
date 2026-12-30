@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TAPES per FM-1</title>
+<style>
+@CSS@</style>
+</head>
+<body><main>
+<h1>TAPES per FM-1</h1>
+<p>Collega l'FM-1 al computer con un cavo USB dati e accendilo. Chiudi gli altri programmi che usano il MIDI. Quando il browser chiede di usare i dispositivi MIDI, accetta. Serve Chrome o Edge su un computer.</p>
+<p id="nomidi" class="bad" hidden>Questo browser non può parlare con l'FM-1. Apri la pagina con Chrome o Edge su un computer.</p>
+
+<h2>I tuoi campioni</h2>
+<p>I campioni restano nell'FM-1 anche da spento e quando aggiorni TAPES.</p>
+<p><button class="main" id="connect">Collega l'FM-1</button></p>
+<div class="msg" id="cmsg" role="status"></div>
+<div id="samples" hidden>
+  <div id="have"></div>
+  <label id="drop"><input type="file" id="files" accept="audio/*,.wav,.aif,.aiff,.mp3,.flac,.ogg,.m4a" multiple>Trascina qui i file audio, oppure clicca per sceglierli<br><span class="soft">WAV, MP3, FLAC e gli altri formati che il tuo browser legge</span></label>
+  <div id="list"></div>
+  <div id="space"><div id="bar"><div id="fill"></div></div><div class="soft" id="used"></div></div>
+  <p style="margin:16px 0 0"><button class="main" id="send" disabled>Invia all'FM-1</button></p>
+  <progress id="sbar" max="1" value="0" hidden></progress>
+  <div class="msg" id="msg" role="status"></div>
+</div>
+
+<h2>Installa o aggiorna TAPES</h2>
+<p>Installa la versione @VER@ al posto del firmware che c'è ora. Dura circa un minuto e mezzo. Non staccare il cavo e tieni questa pagina in primo piano fino alla fine.</p>
+<p class="soft">Prima fai una copia di ciò che c'è nell'FM-1 con <a href="https://github.com/jvitkauskas/m-flasher">M-Flasher</a>. Per tornare indietro si installa di nuovo il firmware originale.</p>
+<p><button id="install">Installa TAPES @VER@</button></p>
+<progress id="ibar" max="100" value="0" hidden></progress>
+<div class="msg" id="imsg" role="status"></div>
+
+<p class="soft" style="margin-top:40px">Questa pagina non invia nulla su Internet. TAPES è software libero (GPL-3.0). <button id="source">Scarica il codice sorgente</button></p>
+</main>
+<script type="module">
+@OTA@
+</script>
+<script>
+const $=id=>document.getElementById(id), items=[], SECTOR=4096;
+const say=(t,bad)=>put('msg',t,bad), put=(id,t,bad)=>{const e=$(id);e.textContent=t&&bad&&e.classList.contains('bad')?e.textContent+'\n'+t:t;e.classList.toggle('bad',!!bad);};
+@AUDIO@
+
+/* ---- the FM-1's side: firmware/src/sample_usb.h */
+const LIST=2, MAX=48, ENTRY=44;                      // sectors of the list; samples; bytes an entry
+let midi=null, dev=null, busy=false;
+const crc32=(b)=>{let c=~0;for(const v of b)c=CRC[(c^v)&255]^c>>>8;return ~c>>>0;};
+const a7=n=>[n&127,n>>7&127,n>>14&127];
+function pack(b){const o=[];for(let i=0;i<b.length;i+=7){const g=b.subarray(i,i+7);let h=0;g.forEach((v,j)=>h|=(v>>7)<<j);o.push(h,...g.map(v=>v&127));}return o;}
+function unpack(b){const o=[];for(let i=0;i<b.length;){const h=b[i++];for(let j=0;j<7&&i<b.length;j++)o.push(b[i++]|(h>>j&1)<<7);}return Uint8Array.from(o);}
+class Lost extends Error{}
+class Dev{
+  constructor(i,o){this.i=i;this.o=o;this.wait=null;}
+  async open(){await this.i.open();await this.o.open();this.i.onmidimessage=e=>{const d=e.data;if(this.wait&&d[0]===0xF0&&d[1]===0x7D&&d[2]===0x53&&d[3]===0x4E&&d[4]===this.wait.cmd&&d[d.length-1]===0xF7){const w=this.wait;this.wait=null;w.done(Array.from(d.slice(5,-1)));}};}
+  /* one request, its reply. Every request may be sent again: the same bytes over the same bytes change nothing */
+  async ask(cmd,body=[],ms=2500,tries=3){
+    for(let t=0;t<tries;t++){
+      let timer;
+      const r=await new Promise(done=>{
+        this.wait={cmd,done};timer=setTimeout(()=>{this.wait=null;done(null);},ms);
+        try{this.o.send([0xF0,0x7D,0x53,0x4E,cmd,...body,0xF7]);}catch(e){this.wait=null;done(null);}
+      });
+      clearTimeout(timer);
+      if(r)return r;
+    }
+    throw new Lost("l'FM-1 non risponde più");
+  }
+  async at(cmd,addr,body=[]){                        // a request with an address: past it, and a good rc
+    for(;;){
+      const r=await this.ask(cmd,[...a7(addr),...body]);
+      if(r[0]!==(addr&127)||r[1]!==(addr>>7&127)||r[2]!==(addr>>14&127))continue;   // (a late reply to an earlier try)
+      if(r[3])throw new Error("l'FM-1 ha rifiutato la scrittura (codice "+cmd+'.'+r[3]+')');
+      return r.slice(4);
+    }
+  }
+  async hello(){
+    const r=await this.ask(0,[],600,2);
+    this.proto=r[0];this.rc=r[1];this.base=r[2]|r[3]<<7|r[4]<<14;this.sectors=r[5];this.version=String.fromCharCode(...r.slice(6)).replace(/\0.*$/,'');
+  }
+  async read(addr,n){const o=new Uint8Array(n);for(let i=0;i<n;i+=256){const k=Math.min(256,n-i);o.set(unpack(await this.at(1,addr+i,[k&127,k>>7])),i);}return o;}
+  async write(addr,b,tick){
+    for(let i=0;i<b.length;i+=SECTOR)await this.at(2,addr+i);
+    for(let i=0;i<b.length;i+=256){await this.at(3,addr+i,pack(b.subarray(i,i+256)));if(tick)tick(Math.min(256,b.length-i));}
+  }
+  async check(addr,b){
+    const r=await this.at(5,addr,a7(b.length));
+    const c=(r[0]|r[1]<<7|r[2]<<14|r[3]<<21|(r[4]&15)<<28)>>>0;
+    if(c!==crc32(b))throw new Error("il campione letto dall'FM-1 è diverso da quello inviato");
+  }
+  /* the list: the newer of its two copies */
+  async load(){
+    this.list=[];this.seq=0;this.slot=1;
+    for(let s=0;s<LIST;s++){
+      const h=new DataView((await this.read(this.base+s*SECTOR,16)).buffer),n=h.getUint32(8,true),q=h.getUint32(4,true);
+      if(h.getUint32(0,true)!==0x4D534E53||n>MAX)continue;
+      const e=n?await this.read(this.base+s*SECTOR+16,n*ENTRY):new Uint8Array(0);
+      if(crc32(e)!==h.getUint32(12,true)||(this.seq&&(q-this.seq|0)<=0))continue;
+      this.seq=q;this.slot=s;
+      this.list=[...Array(n)].map((_,i)=>{
+        const v=new DataView(e.buffer,i*ENTRY,ENTRY),u=o=>v.getUint32(o,true);
+        return {name:String.fromCharCode(...e.subarray(i*ENTRY,i*ENTRY+16)).replace(/\0.*$/,''),off:u(16),len:u(20),loop:u(24),step:u(28),decay:u(32),root:e[i*ENTRY+36],hi:e[i*ENTRY+37],fmt:e[i*ENTRY+38],ch:e[i*ENTRY+39],crc:u(40)};
+      });
+    }
+  }
+  async save(list){                                  // into the older copy, its first bytes last
+    const b=new Uint8Array(16+list.length*ENTRY),v=new DataView(b.buffer),seq=(this.seq+1>>>0)||1,slot=1-this.slot,at=this.base+slot*SECTOR;
+    list.forEach((s,i)=>{const o=16+i*ENTRY;[...s.name].forEach((c,k)=>{if(k<15)b[o+k]=c.charCodeAt(0);});
+      [s.off,s.len,s.loop,s.step,s.decay].forEach((x,k)=>v.setUint32(o+16+4*k,x,true));b.set([s.root,s.hi,s.fmt,s.ch],o+36);v.setUint32(o+40,s.crc,true);});
+    v.setUint32(0,0x4D534E53,true);v.setUint32(4,seq,true);v.setUint32(8,list.length,true);v.setUint32(12,crc32(b.subarray(16)),true);
+    await this.at(2,at);
+    for(let i=16;i<b.length;i+=240)await this.at(3,at+i,pack(b.subarray(i,i+240)));
+    await this.at(3,at,pack(b.subarray(0,16)));
+    const back=await this.read(at,b.length);
+    if(back.some((x,i)=>x!==b[i]))throw new Error("l'elenco non è stato scritto bene");
+    this.seq=seq;this.slot=slot;this.list=list;
+  }
+  async done(){return (await this.ask(4))[1];}
+  size(s){return s.len*s.ch*(s.fmt?2:1);}
+  take(s){return Math.ceil(this.size(s)/SECTOR);}
+  room(){return this.sectors-LIST-this.list.reduce((n,s)=>n+this.take(s),0);}   // sectors
+  hole(n){                                           // the first free place of n sectors, or 0
+    let at=this.base+LIST*SECTOR;
+    for(const s of [...this.list].sort((a,b)=>a.off-b.off)){if(s.off-at>=n*SECTOR)return at;at=s.off+this.take(s)*SECTOR;}
+    return this.base+this.sectors*SECTOR-at>=n*SECTOR?at:0;
+  }
+  async pack_down(){                                 // close the holes: each sample is safe in here while its place is written
+    let at=this.base+LIST*SECTOR;
+    for(const s of [...this.list].sort((a,b)=>a.off-b.off)){
+      if(s.off>at){
+        const b=await this.read(s.off,this.size(s));
+        if(crc32(b)!==s.crc)throw new Error('il campione '+s.name+" nell'FM-1 è rovinato: toglilo e riprova");
+        const overlap=at+this.take(s)*SECTOR>s.off,keep=this.list;
+        if(overlap)await this.save(keep.filter(x=>x!==s));
+        await this.write(at,b);await this.check(at,b);
+        await this.save(keep.map(x=>x===s?{...s,off:at}:x));
+      }
+      at+=this.take(s)*SECTOR;
+    }
+  }
+}
+
+const bytesOf=it=>Math.ceil((rawBytes(it)+3)/SECTOR)*SECTOR;
+const free=()=>dev?dev.room()*SECTOR-items.reduce((s,i)=>s+bytesOf(i),0):0;
+function refresh(){
+  if(!dev)return;
+  const all=(dev.sectors-LIST)*SECTOR,f=free(),over=f<0,many=dev.list.length+items.length>MAX;
+  $('space').className=over?'over':'';$('fill').style.width=Math.min(100,100*(all-f)/all)+'%';
+  $('used').textContent=Math.round((all-f)/1024)+' KB usati su '+Math.round(all/1024)+' KB'+(over?'. Troppo: accorcia un campione, scegli una qualità più bassa o togline uno.':many?'. Al massimo '+MAX+' campioni.':'');
+  $('used').classList.toggle('bad',over||many);
+  $('send').disabled=busy||over||many||!items.length;
+  items.forEach(i=>{i.info.textContent=i.sec.toFixed(2).replace('.',',')+' s, '+Math.ceil(rawBytes(i)/1024)+' KB';});
+}
+function showList(){
+  const h=$('have');h.textContent='';
+  if(!dev.list.length){const p=document.createElement('p');p.className='soft';p.textContent="Non c'è ancora nessun campione tuo nell'FM-1.";h.append(p);}
+  dev.list.forEach(s=>{
+    const d=document.createElement('div'),n=document.createElement('span'),i=document.createElement('span'),b=document.createElement('button');
+    d.className='item';i.className='soft';n.textContent=s.name;
+    i.textContent=noteName(s.root)+', '+(s.ch===2?'stereo':'mono')+', '+Math.ceil(dev.size(s)/1024)+' KB';
+    b.textContent="Togli dall'FM-1";b.onclick=()=>work('Tolgo '+s.name+'…',async()=>{await dev.save(dev.list.filter(x=>x!==s));await dev.done();return s.name+' non è più nell\'FM-1.';});
+    d.append(n,i,b);h.append(d);
+  });
+  refresh();
+}
+async function work(text,f){                         // one thing at a time; whatever happens the instrument plays on
+  if(busy)return;
+  busy=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);$('msg').className='msg';say(text);
+  try{say(await f());}
+  catch(e){
+    say('');say('Non è riuscito: '+e.message+(e instanceof Lost?'. Controlla il cavo e premi di nuovo Collega.':'.'),1);
+    try{await dev.ask(4,[],1000,1);await dev.load();}catch(_){dev=null;$('samples').hidden=!$('msg').textContent;}
+  }
+  busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false);$('sbar').hidden=true;
+  if(dev)showList();else{put('cmsg','');put('cmsg',$('msg').textContent,1);$('samples').hidden=true;}
+}
+async function access(id){
+  if(!navigator.requestMIDIAccess){put(id,'Questo browser non può parlare con l\'FM-1: usa Chrome o Edge su un computer.',1);return false;}
+  try{midi??=await navigator.requestMIDIAccess({sysex:true});return true;}
+  catch(e){put(id,'Il browser non ha il permesso di usare il MIDI. Consentilo dalle impostazioni del sito, accanto all\'indirizzo, e riprova.',1);return false;}
+}
+$('connect').onclick=async()=>{
+  if(busy)return;
+  $('cmsg').className='msg';put('cmsg','Cerco l\'FM-1…');
+  if(!await access('cmsg'))return;
+  dev=null;let seen=false;
+  for(const i of midi.inputs.values()){
+    if(i.state==='disconnected'||!/fm-1|tapes|sine|felucca|composite|sinco|usb-midi/i.test(i.name||''))continue;
+    const o=[...midi.outputs.values()].find(o=>o.name===i.name&&o.state!=='disconnected');
+    if(!o)continue;
+    seen=true;
+    const d=new Dev(i,o);
+    try{await d.open();await d.hello();dev=d;break;}catch(e){i.onmidimessage=null;}
+  }
+  if(!dev){$('samples').hidden=true;put('cmsg',seen?"L'FM-1 è collegato, ma non ha TAPES 0.9 o una versione più recente. Installala qui sotto, poi premi di nuovo Collega.":"Non trovo l'FM-1. Controlla che sia acceso, che il cavo passi i dati e che nessun altro programma lo stia usando.",1);return;}
+  if(dev.rc){put('cmsg',"Questo FM-1 ha una memoria che TAPES non conosce: non può tenere campioni.",1);dev=null;return;}
+  try{await dev.load();}catch(e){put('cmsg','Non è riuscito: '+e.message,1);dev=null;return;}
+  put('cmsg','Collegato: '+dev.version+'.');$('samples').hidden=false;say('');showList();
+};
+$('send').onclick=()=>work('Preparo i campioni…',async()=>{
+  const all=[];
+  for(const it of items){const r=await render(it),b=new Uint8Array(r.out.length+3&~3);b.set(r.out);all.push([it,r,b]);}
+  const total=all.reduce((s,x)=>s+x[2].length,0);let sent=0;
+  $('sbar').hidden=false;$('sbar').value=0;
+  for(const [it,r,b] of all){
+    say('Invio '+it.name+'… Non staccare il cavo.');
+    const n=Math.ceil(b.length/SECTOR);
+    let at=dev.hole(n);
+    if(!at){say('Riordino la memoria… Non staccare il cavo.');await dev.pack_down();at=dev.hole(n);say('Invio '+it.name+'… Non staccare il cavo.');}
+    if(!at)throw new Error('lo spazio non basta');
+    await dev.write(at,b,k=>{sent+=k;$('sbar').value=sent/total;});
+    const e={name:it.name,off:at,len:r.n,loop:r.loop,step:Math.round(r.rate/44100*65536),decay:0,root:it.root,hi:127,fmt:r.bits===16?1:0,ch:r.ch};
+    const exact=b.subarray(0,dev.size(e));e.crc=crc32(exact);
+    await dev.check(at,exact);
+    await dev.save([...dev.list,e]);
+    items.splice(items.indexOf(it),1);it.row.remove();
+  }
+  await dev.done();
+  return (all.length>1?'I campioni sono':'Il campione è')+" nell'FM-1. "+(all.length>1?'Li':'Lo')+" trovi girando PRESETS, nella prima pagina di HOME o in una sequenza.";
+});
+$('files').onchange=async e=>{$('msg').className='msg';say('');const l=[...e.target.files];for(const f of l)await add(f);e.target.value='';};
+$('drop').ondragover=e=>{e.preventDefault();$('drop').classList.add('over');};
+$('drop').ondragleave=()=>$('drop').classList.remove('over');
+$('drop').ondrop=async e=>{e.preventDefault();$('drop').classList.remove('over');$('msg').className='msg';say('');for(const f of [...e.dataTransfer.files])await add(f);};
+
+/* ---- the install: Felucca's fm1ota.js */
+const unzip=async s=>new Uint8Array(await new Response(new Blob([Uint8Array.from(atob(s),c=>c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+const FWSC='@FWSC@', PRODUCT='@PRODUCT@';           // the image as the FM-1 reads it: the package without its marker bytes
+const WORDS={notfound:"Non trovo l'FM-1. Controlla il cavo, chiudi gli altri programmi che lo usano e riprova.",model:'Il dispositivo collegato non è un FM-1.',
+  stopped:"L'FM-1 ha smesso di rispondere. Riprova.",lost:"L'FM-1 si è scollegato. Ricollegalo e premi di nuovo Installa: riprende da dove era.",
+  noloader:"L'FM-1 non è entrato in modalità aggiornamento. Ricollega il cavo e riprova. Se non ci entra mai, è forse un FM-1 recente con un'altra memoria: segui thefirmwarehub.com/tools/rescue.",
+  noreturn:"L'FM-1 non è tornato: spegnilo e riaccendilo.",mismatch:"Scritto, ma l'FM-1 dichiara un altro firmware.",badreq:"L'FM-1 ha chiesto dati che non esistono: non continuare."};
+$('install').onclick=async()=>{
+  if(busy)return;
+  $('imsg').className='msg';
+  if(!await access('imsg'))return;
+  busy=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);
+  dev=null;$('samples').hidden=true;put('cmsg','');$('ibar').hidden=false;$('ibar').value=0;put('imsg','Cerco l\'FM-1…');
+  try{
+    const image=await unzip(FWSC),total=Math.ceil(image.length/512);
+    const step=(k,a)=>{
+      if(k==='start')put('imsg','Trovato. Preparo l\'aggiornamento: non staccare il cavo.');
+      else if(k==='loader')put('imsg','L\'FM-1 entra in modalità aggiornamento…');
+      else if(k==='write'){$('ibar').value=Math.min(99,Math.round(a*100/total));put('imsg','Scrivo il firmware… Non staccare il cavo.');}
+      else if(k==='reboot'){$('ibar').value=100;put('imsg','Scritto. L\'FM-1 si riavvia…');}
+    };
+    const up=new FM1Updater(midi);
+    if(!await up.resume(image,step,PRODUCT))await up.install(image,PRODUCT,step);
+    $('imsg').className='msg';put('imsg','Fatto: TAPES @VER@ è installato.');
+  }catch(e){put('imsg',WORDS[e.code]||'Non è riuscito: '+e.message,1);}
+  $('ibar').hidden=true;busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false);
+};
+$('source').onclick=async()=>{
+  const a=document.createElement('a');a.href=URL.createObjectURL(zip(JSON.parse(new TextDecoder().decode(await unzip('@PROJECT@')))));a.download='tapes.zip';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+};
+if(!navigator.requestMIDIAccess)$('nomidi').hidden=false;
+</script>
+</body></html>
