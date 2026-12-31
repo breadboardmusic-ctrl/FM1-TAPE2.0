@@ -70,7 +70,7 @@ $('make').onclick=async()=>{
   try{
     const files={...project,'firmware/gen/user_samples.h':await header()},a=document.createElement('a');
     a.href=URL.createObjectURL(zip(files));a.download='tapes.zip';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
-    say('Fatto. In FM-1 Studio premi LOAD e scegli tapes.zip. Sul synth premi HOME e gira PRESETS.');
+    say('Fatto. In FM-1 Studio premi LOAD e scegli tapes.zip. Sul synth premi HOME fino alla pagina del suono e gira PRESETS.');
   }catch(e){say('Non è riuscito: '+e.message,1);}
   refresh();
 };

@@ -11,7 +11,7 @@ github.com/sgossner/VCSL, "Grand Piano, Kawai - Legacy/Sustains/GrandPno_Main_Su
 "Vibraphone/Bowed/Vibes_bowed_*_rr1_Main.wav" as v_*.wav.
 
 Each note: one channel, 22.05 kHz, its decay taken out (sample.h puts it back: the quiet end keeps its detail in 8 bits),
-the piano's looped at its end, then 8 bits by mu-law. Bowed breath is stereo, 16 kHz: two passes of the
+the piano's looped at its end, then 8 bits by mu-law. The marimba is the exception: only its partials, 16 bits, 11.025 or 22.05 kHz (see marimba()). Bowed breath is stereo, 16 kHz: two passes of the
 recorder's breath, one a little sharp and to the left, one a little flat and to the right, with a vibraphone bar played by a
 bow swelling in the middle of them; looped for as long as the key is down. The bytes are written as C strings, so FM-1 Studio takes them as text."""
 import subprocess
@@ -138,6 +138,39 @@ def c_string(b):
     return "\n".join(out)
 
 
+def pcm16(name, b):
+    rows = [",".join(map(str, b[i:i + 20])) for i in range(0, len(b), 20)]
+    return "static const int16_t SMP_%s[%d] __attribute__((aligned(4))) = {\n%s};" % (name, len(b), ",\n".join(rows))
+
+
+def marimba(x, root):
+    """A struck bar is a few pure partials: after the mallet (30 ms, gone over by 60) only those stay, the rest of the
+    recording (hiss, rumble) goes. 16 bit; the low bars at 11.025 kHz (nothing but noise above 5.3 kHz), so that costs no
+    more than 8 did. From G4 up at 22.05 kHz: halved, the FM-1's linear interpolation would let a whistle at 11025 - f through"""
+    f0 = 440 * 2 ** ((root - 69) / 12)
+    n = 1 << 16
+    X = np.fft.rfft(x, n)
+    f = np.fft.rfftfreq(n, 1 / FS)
+    P = np.abs(X) ** 2
+    reach = int(25 * n / FS)                    # a partial: the strongest within 25 Hz, within 45 dB of the loudest
+    keep = np.zeros(len(f))
+    for k in np.nonzero((f > 0.8 * f0) & (P > P[f > 0.8 * f0].max() * 10 ** -4.5))[0]:
+        if P[k] == P[max(0, k - reach):k + reach + 1].max():
+            keep = np.maximum(keep, np.clip((40 - np.abs(f - f[k])) / 20, 0, 1))  # +-20 Hz whole, gone at 40
+    low = np.clip((f - 0.5 * f0) / (0.3 * f0), 0, 1)        # (nothing under the note, the mallet's part neither)
+    hit = np.fft.irfft(X * low)[:len(x)]
+    ring = np.fft.irfft(X * keep)[:len(x)]
+    w = np.clip((int(0.06 * FS) - np.arange(len(x))) / (0.03 * FS), 0, 1)
+    y = hit * w + ring * (1 - w)
+    f4 = len(y) // 4
+    y[-f4:] *= np.linspace(1, 0, f4) ** 2
+    m = len(y) // 2 * 2
+    if f0 < 500:                                # half the rate
+        y = np.fft.irfft(np.fft.rfft(y[:m])[:m // 4 + 1]) / 2
+    y[:4] *= np.linspace(0, 1, 4)
+    return np.round(y * 0.98 / np.abs(y).max() * 32767).astype(np.int16), FS // 2 if f0 < 500 else FS
+
+
 def note(path, root, seconds, looped):
     a = read(path)
     ch = np.abs(a).max(0).argmax()
@@ -177,11 +210,13 @@ def note(path, root, seconds, looped):
         x[-f:] *= np.linspace(1, 0, f) ** 2
     x /= np.abs(x).max() / 0.98
     x[:8] *= np.linspace(0, 1, 8)
-    b = mulaw(x)
+    b, fs = mulaw(x), FS
     err = unlaw(b) - x
+    if path.stem.startswith("m_"):
+        b, fs = marimba(x, root)
     print("%-6s root %d %+.2f  decay %.2f/s  %5d frames  loop %5d (alike %.3f)  noise %.1f dB" % (
         path.stem, root, cents, rate, len(b), loop, corr, 10 * np.log10((err ** 2).mean() / (x ** 2).mean())))
-    return b, loop, cents, rate
+    return b, loop, cents, rate, fs
 
 
 def main():
@@ -192,11 +227,14 @@ def main():
         out.append("#ifndef NO_" + name)
         rows = []
         for f, root, hi, sec, looped in zones:
-            b, loop, cents, rate = note(src / (f + ".wav"), root, sec, looped)
+            b, loop, cents, rate, fs = note(src / (f + ".wav"), root, sec, looped)
             total += len(b)
-            out.append("static const uint8_t SMP_%s[%d] __attribute__((aligned(4))) =\n%s;" % (f, len(b) + 1, c_string(b)))
-            step = round(65536 * FS / 44100 * 2 ** (-(cents) / 12))
-            rows.append("    {SMP_%s, %d, %d, %d, %d, %d, %d, SMP_MULAW, 1}," % (f, len(b), loop, step, round(rate * 32 / 44100 * (1 << 20)), root, hi))
+            pcm = b.dtype == np.int16                       # (the marimba)
+            out.append(pcm16(f, b) if pcm else
+                       "static const uint8_t SMP_%s[%d] __attribute__((aligned(4))) =\n%s;" % (f, len(b) + 1, c_string(b)))
+            step = round(65536 * fs / 44100 * 2 ** (-(cents) / 12))
+            rows.append("    {SMP_%s, %d, %d, %d, %d, %d, %d, %s, 1}," % (f, len(b), loop, step, round(rate * 32 / 44100 * (1 << 20)),
+                                                                        root, hi, "SMP_PCM16" if pcm else "SMP_MULAW"))
         out.append("static const zone_t ZONE_%s[%d] = {\n%s\n};\n#endif" % (name, len(rows), "\n".join(rows)))
     out.append("#ifndef NO_BOWED_BREATH")
     rows = []

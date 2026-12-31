@@ -3,14 +3,17 @@
  *
  *   keys        play, 5 notes at once; they go out over USB-MIDI too
  *   OCT- OCT+   the octave; both together: every note off
- *   HOME        the keys: PRESETS picks their sound, the sine or a sample (sample.h); KNOB 1 BEND, 2 MOD, 3 VOLUME
+ *               on a SEQ page with REC off: the loop shown, an octave. SCALE page: ROOT transposes the keys and the loops
+ *               that FOLLOW it (PRESETS picks a loop, SEL ticks it). ALGORITHM: ROOT FROM, a loop whose notes move the
+ *               rest while it plays. Sound page, KNOB 4: the arpeggio's notes move too
+ *   HOME        the MIXER page: the volume of each of the four loops
  *               again, the PROJECTS page: PRESETS or KNOB 1 pick one, SEL loads it, EDIT deletes it; INIT is the empty one
- *               once more, the MIXER page: the volume of each of the four loops
+ *               once more, the keys (the page at power-on): PRESETS picks their sound, the sine or a sample (sample.h); KNOB 1 BEND, 2 MOD, 3 VOLUME
  *   ENV         the ENVELOPE of a track (the keys or a loop; PRESETS: another): ATTACK, DECAY, SUSTAIN, RELEASE
  *               again, its FILTER: TYPE (or ALGORITHM) off, low, high, band pass; CUTOFF, RESO
  *   LFO         the LFO of a track (again, the next track's; PRESETS too): RATE, DEPTH, WAVE, TO: pitch, volume, pan, cutoff, reso.
  *               ALGORITHM: RATE in Hz, or a note division at BPM, in step with PLAY
- *   ARP         the arpeggio of what the keys (and MIDI in) hold: MODE up, down, up and down, random; RATE, RANGE, GATE. Again: on, off;
+ *   ARP         the arpeggio of what the keys (and MIDI in) hold: MODE up, down, up and down, 2UP1DN, SKIP, WALK, random; RATE, RANGE, GATE. Again: on, off;
  *               SEL: HOLD. It keeps the beat of the loops while they run, else it starts with the first key. LIVE REC writes what it plays
  *   FX          the effects, in the order the sound goes through them, which is the user's (GLO, FX ORDER). As it comes: BIT + SAMPLE RATE: BITS, RATE; again, DRIVE: DRIVE, SATUR, TONE
  *               again, EQ: FREQ, GAIN, Q of a BAND (PRESETS too), four of them; ALGORITHM its type: bell, low shelf, high shelf
@@ -64,8 +67,8 @@ enum { P_ATTACK, P_RELEASE, /* (to 1.4, as SATT and SREL: the sines', the sample
        P_HISS, P_EQ, P_FLUT, P_NOISE, P_SRC, P_SND, P_SATT, P_SREL, P_CLICK, P_LEN1, P_LEN4 = P_LEN1 + 3, P_SPEED1, P_SPEED4 = P_SPEED1 + 3, P_VOL1, P_VOL4 = P_VOL1 + 3, P_RV_TYPE, P_RV_PRE, P_BITS, P_RATE, P_DRIVE, P_SATUR, P_TONE, P_DL_WIDE,
        P_ENV, P_FTYPE = P_ENV + 20, P_CUT = P_FTYPE + 5, P_RES = P_CUT + 5, P_BEND = P_RES + 5, P_BACK, P_MOD_TO, P_MOD_BY,      /* of the keys, then of each sequence: attack, decay, sustain, release; the filter */
        P_LFO, P_LSYNC = P_LFO + 20,             /* and the LFO: rate, depth, wave, what it moves; 0 or the division its rate is */
-       P_PEQ = P_LSYNC + 5, P_CHAIN = P_PEQ + 16, P_USE = P_CHAIN + 6, P_SWING, P_AON, P_AMODE, P_ARATE, P_ARANGE, P_AGATE, P_AHOLD,       /* the equalizer's bands: freq, gain, q, type; the effects in their order; the ticked ones, a bit each; the arpeggio */
-       NPAR = P_AHOLD + 1, P_STEP = NPAR, P_WHEEL, P_MOD, P_NOTE, P_PROJ, P_CURSOR, P_LETTER, P_BAND, P_FXAT, P_FXTO, P_FXUSE, P_NONE };   /* from STEP on: not in par */
+       P_PEQ = P_LSYNC + 5, P_CHAIN = P_PEQ + 16, P_USE = P_CHAIN + 6, P_SWING, P_AON, P_AMODE, P_ARATE, P_ARANGE, P_AGATE, P_AHOLD, P_FOLLOW, P_ROOTSEQ, P_ARPFOL,       /* the equalizer's bands: freq, gain, q, type; the effects in their order; the ticked ones, a bit each; the arpeggio */
+       NPAR = P_ARPFOL + 1, P_STEP = NPAR, P_WHEEL, P_MOD, P_NOTE, P_PROJ, P_CURSOR, P_LETTER, P_BAND, P_FXAT, P_FXTO, P_FXUSE, P_NONE };   /* from STEP on: not in par */
 #define USE_INIT 0x3Bu                          /* all but the equalizer: what there was to 1.7 */
 #define USE_MAX 5u                              /* effects at once: all six would leave the notes too little time */
 static volatile uint8_t par[NPAR] = {25, 60, 110, 0, 64, 45, 0, 93, 60, 7, 120, 0, 100, 104, 108, 112, 40, 88, 20, 108, 0, 0, 0, 0, 0, 0, 0, 3,   /* CLOCK, NOTES: 1 in, 2 out */
@@ -73,7 +76,7 @@ static volatile uint8_t par[NPAR] = {25, 60, 110, 0, 64, 45, 0, 93, 60, 7, 120, 
                                       25, 70, 127, 60, 25, 70, 127, 60, 25, 70, 127, 60, 25, 70, 127, 60, 25, 70, 127, 60,
                                       0, 0, 0, 0, 0, 100, 100, 100, 100, 100, 30, 30, 30, 30, 30, 2, 1, 0, 95,
                                       64, 0, 0, 1, 64, 0, 0, 1, 64, 0, 0, 1, 64, 0, 0, 1, 64, 0, 0, 1, 0, 0, 0, 0, 0,
-                                      24, EQ_FLAT, 31, EQ_LOW, 51, EQ_FLAT, 31, EQ_BELL, 83, EQ_FLAT, 31, EQ_BELL, 111, EQ_FLAT, 31, EQ_HIGH, 0, 1, 2, 3, 4, 5, USE_INIT, 50, 0, 0, 5, 1, 60, 0};         /* SRC: 0 the sine, 1 the sample SND; SEQSND: 0 the sine, 1.. the samples */
+                                      24, EQ_FLAT, 31, EQ_LOW, 51, EQ_FLAT, 31, EQ_BELL, 83, EQ_FLAT, 31, EQ_BELL, 111, EQ_FLAT, 31, EQ_HIGH, 0, 1, 2, 3, 4, 5, USE_INIT, 50, 0, 0, 5, 1, 60, 0, 15, 0, 0};         /* SRC: 0 the sine, 1 the sample SND; SEQSND: 0 the sine, 1.. the samples */
 #define NLETTER 38                              /* what a project's name is made of: space, A..Z, 0..9, - */
 #define NOTE_LO 24                              /* C1 .. C8 */
 #define NOTE_HI 108
@@ -112,14 +115,14 @@ enum { LT_PITCH, LT_VOL, LT_PAN, LT_CUT, LT_RESO, LT_ALL };                     
 #define IS_PEQ(id, what) ((id) >= P_PEQ && (id) < P_CHAIN && ((id) - P_PEQ) % 4u == (what))
 enum { FX_REDUX, FX_DRIVE, FX_EQ, FX_REVERB, FX_DELAY, FX_TAPE, FX_ALL };                   /* the pages have the same order */
 _Static_assert(P_USE == P_CHAIN + FX_ALL && NPAR < 255 - 16, "the ids are bytes");
-enum { AM_UP, AM_DOWN, AM_BOTH, AM_RANDOM, AM_ALL };                                    /* the arpeggio's MODE */
+enum { AM_UP, AM_DOWN, AM_BOTH, AM_2UP1DN, AM_SKIP, AM_WALK, AM_RANDOM, AM_ALL };                                    /* the arpeggio's MODE */
 #define ARATES 8
 #define IS_LAST(id) ((id) >= P_LAST1 && (id) <= P_LAST4)
 static int32_t par_min(uint32_t id) { return id == P_SWING ? 50 : id == P_ARANGE ? 1 : id == P_AGATE ? 5 : id == P_BPM ? 40 : id == P_BEND ? 1 : id == P_WHEEL ? -128 : IS_LAST(id) ? 50 : id == P_NOTE ? NOTE_LO : id >= P_LEN1 && id <= P_LEN4 ? 1 : 0; }
 static int32_t step_last(void);                 /* the last step of the loop shown that plays */
 static int32_t proj_last(void), name_last(void);
 static int32_t par_max(uint32_t id) { return id == P_BPM ? 240 : id == P_DL_DIV ? 11 : id == P_SYNC || id == P_CLICK ? 1 : IS_LAST(id) ? 200 : id == P_STEP ? step_last() : id == P_NOTE ? NOTE_HI : id == P_PROJ ? proj_last() : id == P_CURSOR ? name_last() : id == P_LETTER ? NLETTER - 1
-                                       : id == P_SCALE ? NSCALE - 1 : id == P_RV_TYPE ? RV_TYPES - 1 : id == P_ROOT ? 11 : id == P_BITS ? 14 : id == P_BEND ? 12 : id == P_BACK ? 1 : id == P_MOD_TO ? M_ALL - 1 : id == P_WHEEL ? 128 : IS_LFO(id, 2u) ? LW_ALL - 1 : IS_LFO(id, 3u) ? LT_ALL - 1 : IS_LSYNC(id) ? LDIVS : IS_PEQ(id, 1u) ? 2 * EQ_FLAT : IS_PEQ(id, 3u) ? EQ_TYPES - 1 : id == P_BAND ? EQ_BANDS - 1 : id == P_USE ? 63 : id == P_SWING ? 75 : id == P_AON || id == P_AHOLD ? 1 : id == P_AMODE ? AM_ALL - 1 : id == P_ARATE ? ARATES - 1 : id == P_ARANGE ? 4 : id == P_AGATE ? 100 : id == P_FXUSE ? 1 : (id >= P_CHAIN && id < P_USE) || id == P_FXAT || id == P_FXTO ? FX_ALL - 1 : id >= P_FTYPE && id < P_CUT ? FT_TYPES - 1 : id == P_CLOCK || id == P_NOTES || (id >= P_SPEED1 && id <= P_SPEED4) ? 3 : id >= P_LEN1 && id <= P_LEN4 ? 16
+                                       : id == P_SCALE ? NSCALE - 1 : id == P_RV_TYPE ? RV_TYPES - 1 : id == P_ROOT ? 11 : id == P_BITS ? 14 : id == P_BEND ? 12 : id == P_BACK ? 1 : id == P_MOD_TO ? M_ALL - 1 : id == P_WHEEL ? 128 : IS_LFO(id, 2u) ? LW_ALL - 1 : IS_LFO(id, 3u) ? LT_ALL - 1 : IS_LSYNC(id) ? LDIVS : IS_PEQ(id, 1u) ? 2 * EQ_FLAT : IS_PEQ(id, 3u) ? EQ_TYPES - 1 : id == P_BAND ? EQ_BANDS - 1 : id == P_USE ? 63 : id == P_FOLLOW ? 15 : id == P_ROOTSEQ ? 4 : id == P_ARPFOL ? 1 : id == P_SWING ? 75 : id == P_AON || id == P_AHOLD ? 1 : id == P_AMODE ? AM_ALL - 1 : id == P_ARATE ? ARATES - 1 : id == P_ARANGE ? 4 : id == P_AGATE ? 100 : id == P_FXUSE ? 1 : (id >= P_CHAIN && id < P_USE) || id == P_FXAT || id == P_FXTO ? FX_ALL - 1 : id >= P_FTYPE && id < P_CUT ? FT_TYPES - 1 : id == P_CLOCK || id == P_NOTES || (id >= P_SPEED1 && id <= P_SPEED4) ? 3 : id >= P_LEN1 && id <= P_LEN4 ? 16
                                        : id == P_SRC ? sound_n() > 0 : id >= P_SEQSND1 && id <= P_SEQSND4 ? sound_n() : id == P_SND ? (sound_n() > 0 ? sound_n() - 1 : 0) : 127; }
 
 /* ---- the delay's time: its own, or a division of the beat at BPM */
@@ -217,6 +220,23 @@ static volatile int32_t sq_shift[NSEQ];         /* how far it started its round 
 static int32_t step_u(uint32_t s) { return STEP_U * 4 >> par[P_SPEED1 + s]; }          /* a step at its speed */
 static int32_t last_u(uint32_t s) { return step_u(s) / 50 * par[P_LAST1 + s] / 2; }    /* and its last one */
 static uint32_t step_next(uint32_t s, uint32_t at) { return at + 1u >= par[P_LEN1 + s] ? 0u : at + 1u; }
+/* ROOT FROM: while it plays, one loop's lowest note says how far above ROOT everything is (C: ROOT itself). An empty step keeps it */
+static volatile int32_t seq_delta;
+static int follows(uint32_t s) { return par[P_FOLLOW] >> s & 1u || s + 1u == par[P_ROOTSEQ]; }
+static int32_t written(uint32_t s, int32_t note)        /* a note heard now, as loop s has to keep it */
+{
+    if (s + 1u != par[P_ROOTSEQ] && follows(s)) note -= seq_delta;       /* (the leading loop is not moved as it plays) */
+    return note < NOTE_LO ? note + 12 : note;
+}
+static void root_lead(void)                     /* (the ISR) before anything starts on this tick */
+{
+    uint32_t r = par[P_ROOTSEQ] - 1u;
+    if (!par[P_ROOTSEQ]) { seq_delta = 0; return; }
+    if (sq[r].left <= 0) {
+        const step_t *st = &sq_step[r][step_next(r, sq[r].at)];
+        if (st->on) seq_delta = (st->n[0] % 12 - par[P_ROOT] + 12) % 12;
+    }
+}
 static uint32_t von[NVALL], voff[NVALL];   /* this block: the frame a note starts and ends */
 
 /* MIDI out from here goes by the main loop: SEQ 1 to 4 on the four channels after the keys' */
@@ -243,6 +263,10 @@ static volatile uint8_t rec;                    /* REC, on a SEQ page: 1 STEP RE
 static uint32_t click_at = NEVER, click_ph, click_inc;   /* the frame of this block a click starts */
 static int32_t click_env;
 static uint32_t sq_sel;                         /* the sequence shown */
+static int32_t key_off(void)                    /* what the keys are moved by; not by itself while the leading loop records */
+{
+    return par[P_ROOT] + (rec && sq_sel + 1u == par[P_ROOTSEQ] ? 0 : seq_delta);
+}
 /* ---- an LFO for the keys and for each sequence, a step each block. One at a division of the beat takes its place from the clock while
  * that runs: they all start with PLAY and stay with it. DEPTH at 0: it moves nothing */
 static const uint16_t LDIV_48[1 + LDIVS] = {1, 1536, 768, 384, 192, 144, 96, 72, 64, 48, 36, 32, 24, 16, 12, 8, 6};     /* 1/48 of a beat */
@@ -346,6 +370,7 @@ static void sq_trigger(uint32_t s, uint32_t t, uint32_t at)
         uint32_t n = st->n[i] & 127u, v;
         for (k = 0; by_hand && k < CHORD && skip[s][k] != n; k++) {}
         if (by_hand && k < CHORD) continue;
+        if (s + 1u != par[P_ROOTSEQ] && follows(s)) { n += (uint32_t)seq_delta; if (n > 127u) n -= 12u; }
         for (k = 0; k < SQV; k++) if (voice[NV + s * SQV + k].note == n) sq_release(s, t, 1u << k);
         for (k = 0; k < SQV && sq[s].held >> sq[s].v & 1u; k++) sq[s].v = (sq[s].v + 1u) % SQV;   /* (all long: the oldest) */
         k = sq[s].v;
@@ -371,16 +396,21 @@ static int32_t swung(int32_t raw, int32_t sw)
 }
 /* ---- the arpeggio. The main loop keeps which notes are in it; the ISR plays them, one at a time, on the keys' voices */
 static const int32_t ARP_U[ARATES] = {8 * STEP_U, 4 * STEP_U, 8 * STEP_U / 3, 2 * STEP_U, 4 * STEP_U / 3, STEP_U, 2 * STEP_U / 3, STEP_U / 2};
-static const char *const ARP_RATE[ARATES] = {"1/2", "1/4", "1/4T", "1/8", "1/8T", "1/16", "1/16T", "1/32"}, *const ARP_MODE[AM_ALL] = {"UP", "DOWN", "UP+DN", "RANDOM"};
+static const char *const ARP_RATE[ARATES] = {"1/2", "1/4", "1/4T", "1/8", "1/8T", "1/16", "1/16T", "1/32"}, *const ARP_MODE[AM_ALL] = {"UP", "DOWN", "UP+DN", "2UP1DN", "SKIP", "WALK", "RANDOM"};
 static volatile uint32_t arp_set[4], arp_down[4];       /* the notes it plays; the keys down (HOLD keeps the first when they go), a bit each */
-static uint8_t arp_vel[128];
+static uint8_t arp_vel[128], arp_base[128];      /* each note's velocity, and what key_off() was when it was played */
 static volatile uint8_t key_busy;               /* the main loop is choosing a voice */
-static struct { int32_t last, dir, idx, unit; uint32_t on, run, held; } arp;   /* the note it was on, the way it goes; the place in the beats, counted in RATE; its voices, a bit each */
+static struct { int32_t last, dir, idx, unit; uint32_t on, run, held, k; } arp;   /* the note it was on, the way it goes; the place in the beats, counted in RATE; its voices, a bit each */
 static struct { uint8_t note, on; } arp_ev[16]; /* what it played, for LIVE REC */
 static volatile uint32_t arp_ew, arp_er;
 static uint32_t ages;
 static int arp_any(const volatile uint32_t *m) { return (m[0] | m[1] | m[2] | m[3]) != 0; }
-static int32_t arp_next(const volatile uint32_t *set, uint32_t mode, uint32_t range, int32_t *last, int32_t *dir, uint32_t rnd)       /* -1: none */
+static int arp_has(const volatile uint32_t *set, uint32_t range, int32_t p)     /* is p held, in any octave of RANGE? */
+{
+    for (; range && p >= 0; range--, p -= 12) if (set[p >> 5] >> (p & 31) & 1u) return 1;
+    return 0;
+}
+static int32_t arp_next(const volatile uint32_t *set, uint32_t mode, uint32_t range, int32_t *last, int32_t *dir, uint32_t *k, uint32_t rnd)       /* -1: none */
 {
     int32_t lo = 999, hi = -1, up = 999, dn = -1, p, r;
     uint32_t o, i, n = 0, pass;
@@ -403,6 +433,18 @@ static int32_t arp_next(const volatile uint32_t *set, uint32_t mode, uint32_t ra
     if (mode == AM_UP) r = up < 999 ? up : lo;
     else if (mode == AM_DOWN) r = dn >= 0 ? dn : hi;
     else if (mode == AM_RANDOM) r = lo;
+    else if (mode == AM_WALK) {                 /* a step up or down; at an end, back */
+        if (*last < 0) r = lo;
+        else r = (rnd & 1u ? up < 999 : dn < 0) ? up : dn;
+        if (r < 0 || r == 999) r = lo;          /* (one note) */
+    } else if (mode == AM_2UP1DN || mode == AM_SKIP) {
+        uint32_t t = *k, at = mode == AM_SKIP ? t / 2u + 2u * (t % 2u) : t / 3u + t % 3u, cnt = 0;   /* the place among the notes, low to high */
+        int32_t p;
+        *k = t + 1u;
+        for (p = lo; p <= hi; p++) cnt += arp_has(set, range, p);
+        if (!cnt) return -1;                    /* (let go just now) */
+        for (at %= cnt, r = lo; r < hi && (!arp_has(set, range, r) || at--); r++) {}
+    }
     else {                                      /* the ends once each */
         if (*dir > 0 && up == 999) *dir = -1; else if (*dir < 0 && dn < 0) *dir = 1;
         r = *dir > 0 ? up : dn;
@@ -440,23 +482,25 @@ static void arp_tick(uint32_t t, uint32_t run, int32_t at, int32_t adv)     /* a
     for (v = 0; v < NV; v++) if (arp.held >> v & 1u && (vgate[v] -= adv) <= 0) arp_release(t, 1u << v);
     if (!par[P_AON] || rec == 1u || smp_mute || !arp_any(arp_set)) { arp_release(t, ~0u); arp.on = 0; return; }
     if (key_busy) return;
-    if (!arp.on) { arp.last = -1; arp.dir = 1; }
+    if (!arp.on) { arp.last = -1; arp.dir = 1; arp.k = 0; }
     if (!arp.on || arp.run != run) arp.idx = run && at % unit >= unit / 4 ? i : -1;       /* a key a little late still catches its place */
     else if (arp.unit != unit) arp.idx = i;
     arp.on = 1; arp.run = run; arp.unit = unit;
     if (i == arp.idx) return;
     arp.idx = i;
     r ^= r << 13; r ^= r >> 17; r ^= r << 5;
-    n = arp_next(arp_set, par[P_AMODE], par[P_ARANGE], &arp.last, &arp.dir, r >> 8);
+    n = arp_next(arp_set, par[P_AMODE], par[P_ARANGE], &arp.last, &arp.dir, &arp.k, r >> 8);
     if (n < 0) return;
     for (o = 0; o < 3u && n >= (int32_t)(12u * o + 12u) && !(arp_set[(uint32_t)(n - 12 * (int32_t)o) >> 5] >> ((uint32_t)(n - 12 * (int32_t)o) & 31u) & 1u); o++) {}
+    int32_t src = n - 12 * (int32_t)o;
+    if (par[P_ARPFOL]) n = clamp(n + key_off() - arp_base[src], 0, 127);     /* (ARP ROOT: as far as the root went since the key) */
     v = key_voice((uint32_t)n);
     arp_release(t, 1u << v);
     von[v] = t; voff[v] = NEVER;
     voice_pitch(v, (uint32_t)n, rec ? par[P_SEQSND1 + sq_sel] : par[P_SRC] ? par[P_SND] + 1u : 0u);
     voice[v].note = (uint8_t)n; voice[v].bus = (uint8_t)(rec ? 1u + sq_sel : 0u);
     voice[v].age = ++ages; voice[v].arp = 1; voice[v].gate = 1;
-    voice[v].peak = (int32_t)((32u + arp_vel[n - 12 * (int32_t)o] * 95u / 127u) * 132104u);
+    voice[v].peak = (int32_t)((32u + arp_vel[src] * 95u / 127u) * 132104u);
     vgate[v] = unit / 100 * par[P_AGATE];
     arp.held |= 1u << v;
     if (par[P_NOTES] & 2u) { mo_push(0x90u | midi_out_ch(), (uint32_t)n, 100); vout[v] = 1; }
@@ -488,12 +532,13 @@ static void seq_block(void)
         int32_t now, adv;
         for (v = 0; v < TICK; v += CLK_CTL) { clk_block(t + v); clk_frames += CLK_CTL; }
         if (sq_start) {
-            sq_start = 0; pos = 0; raw_was = BEAT_U; beat = 0; arp.idx = -1;
+            seq_delta = 0; sq_start = 0; pos = 0; raw_was = BEAT_U; beat = 0; arp.idx = -1;
             for (s = 0; s < NSEQ; s++) { sq_shift[s] = 0; sq_release(s, t, ~0u); sq[s].at = 15; sq[s].left = sq[s].dur = sq[s].late = 0; sq[s].speed = par[P_SPEED1 + s]; skip_at[s] = 255; }
         }
         if (!clk_run || !clk_q) {
             if (sq_was) { for (s = 0; s < NSEQ; s++) sq_release(s, t, ~0u); if (par[P_CLOCK] & 2u) mo_push(0xFCu, 0, 0); }
             sq_was = 0;
+            seq_delta = 0;
             arp_free(t);
             continue;
         }
@@ -505,6 +550,7 @@ static void seq_block(void)
         now = swung(now, sw);
         adv = now - pos;
         if (adv < 0) adv += BEAT_U;
+        root_lead();
         arp_tick(t, 1, pos + (int32_t)beat * BEAT_U, adv);
         if (now < pos) beat = (beat + 1u) & 3u;
         pos = now;
@@ -881,8 +927,34 @@ static void app_audio(int32_t *out, uint32_t n)
 static uint32_t sq_cur[NSEQ], sq_edits;   /* each sequence's cursor; a count of the changes, for the screen */
 static uint32_t rec_n;                          /* STEP REC: the notes being held for this step */
 static uint8_t rec_held[CHORD];
-static struct { step_t *st; uint32_t ms; uint8_t note; } live[NV];   /* LIVE REC: the notes held, st 0: none */
+static struct { step_t *st; uint32_t ms; uint8_t note, kept; } live[NV];   /* LIVE REC: the notes held, st 0: none */
 static step_t *cur_step(void) { return &sq_step[sq_sel][sq_cur[sq_sel]]; }
+static void sq_transpose(uint32_t s, int32_t d)         /* every note of a loop; past C1 or C8: an octave back in */
+{
+    uint32_t k, i;
+    for (k = 0; k < 16u; k++)
+        for (i = 0; i < CHORD; i++) {
+            int32_t n = sq_step[s][k].n[i] + d;
+            while (n < NOTE_LO) n += 12;
+            while (n > NOTE_HI) n -= 12;
+            sq_step[s][k].n[i] = (uint8_t)n;
+        }
+    sq_edits++;
+}
+static int sq_octave(uint32_t s, int32_t d)             /* a loop an octave up or down; 0: a note would leave C1..C8 */
+{
+    uint32_t k, i;
+    for (k = 0; k < 16u; k++)
+        for (i = 0; sq_step[s][k].on && i < sq_step[s][k].cnt; i++)
+            if (sq_step[s][k].n[i] + d < NOTE_LO || sq_step[s][k].n[i] + d > NOTE_HI) return 0;
+    sq_transpose(s, d);
+    return 1;
+}
+static void root_moved(int32_t was)             /* ROOT turned: the loops that follow move with it (the keys add ROOT as they play) */
+{
+    uint32_t s;
+    for (s = 0; s < NSEQ; s++) if (follows(s)) sq_transpose(s, (int32_t)par[P_ROOT] - was);
+}
 static int32_t step_last(void) { return par[P_LEN1 + sq_sel] - 1; }
 static void cur_move(int32_t n) { int32_t len = step_last() + 1; sq_cur[sq_sel] = (uint32_t)((((int32_t)sq_cur[sq_sel] + n) % len + len) % len); rec_n = 0; sq_edits++; }
 static int step_add(step_t *s, uint32_t note)   /* one more note in a step, low to high; 0: there already, or no room */
@@ -903,13 +975,15 @@ static void rec_on(uint32_t note)               /* the first key starts the step
 {
     note = (uint32_t)clamp((int32_t)note, NOTE_LO, NOTE_HI);
     if (!rec_n) cur_step()->on = 0;
-    if (step_add(cur_step(), note)) rec_held[rec_n++] = (uint8_t)note;
+    if (step_add(cur_step(), (uint32_t)written(sq_sel, (int32_t)note))) rec_held[rec_n++] = (uint8_t)note;
 }
 static void live_on(uint32_t note)              /* into the step it is nearest to: the one that sounds, or the one to come */
 {
     uint32_t s = sq_sel, at = sq[s].at, i;
     int32_t left = sq[s].left;
+    uint32_t raw = note;
     if (!clk_run || note < NOTE_LO || note > NOTE_HI) return;
+    note = (uint32_t)written(s, (int32_t)note);
     if (left <= sq[s].dur / 2) {
         at = step_next(s, at);
         if (skip_at[s] != at) { for (i = 0; i < CHORD; i++) skip[s][i] = 0; skip_at[s] = (uint8_t)at; }
@@ -919,7 +993,7 @@ static void live_on(uint32_t note)              /* into the step it is nearest t
     }
     step_add(&sq_step[s][at], note);
     for (i = 0; i < NV && live[i].st; i++) {}
-    if (i < NV) { live[i].st = &sq_step[s][at]; live[i].ms = fm1_ms; live[i].note = (uint8_t)note; }
+    if (i < NV) { live[i].st = &sq_step[s][at]; live[i].ms = fm1_ms; live[i].note = (uint8_t)raw; live[i].kept = (uint8_t)note; }
 }
 static void live_off(uint32_t note)             /* let go: how long it was, in steps */
 {
@@ -928,7 +1002,7 @@ static void live_off(uint32_t note)             /* let go: how long it was, in s
         if (live[i].st && live[i].note == note) {
             uint32_t ms = fm1_ms - live[i].ms, half = 8u >> par[P_SPEED1 + (uint32_t)(live[i].st - sq_step[0]) / 16u];   /* half sixteenths a step */
             uint32_t len = ms > 60000u ? 16u : (ms * 2u / half * clock_bpm10() + 75000u) / 150000u;
-            for (k = 0; k < live[i].st->cnt; k++) if (live[i].st->n[k] == note) live[i].st->len[k] = (uint8_t)clamp((int32_t)len, 1, 16);
+            for (k = 0; k < live[i].st->cnt; k++) if (live[i].st->n[k] == live[i].kept) live[i].st->len[k] = (uint8_t)clamp((int32_t)len, 1, 16);
             live[i].st = 0;
             sq_edits++;
         }
@@ -951,7 +1025,7 @@ static void arp_key(uint32_t on, uint32_t note, uint32_t vel)
     uint32_t i = note >> 5, bit = 1u << (note & 31u), k, fresh;
     if (on) {
         fresh = par[P_AHOLD] && !arp_any(arp_down);            /* HOLD: the first key after all were let go starts another chord */
-        arp_vel[note] = (uint8_t)vel; arp_down[i] |= bit; arp_set[i] |= bit;           /* (never empty in between: the beat goes on) */
+        arp_base[note] = (uint8_t)key_off(); arp_vel[note] = (uint8_t)vel; arp_down[i] |= bit; arp_set[i] |= bit;           /* (never empty in between: the beat goes on) */
         if (fresh) for (k = 0; k < 4u; k++) arp_set[k] = arp_down[k];
     } else {
         arp_down[i] &= ~bit;
@@ -1019,7 +1093,7 @@ static void play_poll(uint32_t drawing)
             uint32_t on = keys >> k & 1u, j;
             if (on && naming) { typed |= 1u << k; if (type_w - type_r < 8u) type_q[type_w++ & 7u] = (uint8_t)k; continue; }
             if (typed >> k & 1u) { typed &= ~(1u << k); continue; }
-            if (on) { held[k] = (uint8_t)scale_snap((int32_t)(KEY0 + k) + 12 * octave); held_out[k] = par[P_NOTES] & 2u && !arp_takes(); }         /* (the arpeggio sends its own) */
+            if (on) { held[k] = (uint8_t)(scale_snap((int32_t)(KEY0 + k) + 12 * octave + par[P_ROOT]) + key_off() - par[P_ROOT]); held_out[k] = par[P_NOTES] & 2u && !arp_takes(); }         /* (the arpeggio sends its own) */
             else {                              /* under a scale two keys can play one note: it ends with the second */
                 for (j = 0; j < 27u && !(j != k && (keys & ~typed) >> j & 1u && !(j > k && chg >> j & 1u) && held[j] == held[k]); j++) {}     /* (not one pressed just now: its note is not known yet) */
                 if (j < 27u) continue;
@@ -1094,6 +1168,8 @@ static void project_unpack(const uint8_t *from, uint32_t np, const uint8_t *p)  
 {
     uint32_t i, k;
     for (i = 0; i < NPAR; i++) par[i] = (uint8_t)clamp(i < np ? from[i] : par_init[i], par_min(i), par_max(i));
+    if (np <= P_FOLLOW && np > P_AMODE && from[P_AMODE] >= 3u && from[P_AMODE] <= 6u)       /* (2.0, 2.1: RANDOM was 3) */
+        par[P_AMODE] = from[P_AMODE] == 3u ? AM_RANDOM : (uint8_t)(from[P_AMODE] - 1u);
     if (!chain_ok(&par[P_CHAIN])) for (i = 0; i < FX_ALL; i++) par[P_CHAIN + i] = (uint8_t)i;
     if (use_n(par[P_USE]) > USE_MAX) par[P_USE] = USE_INIT;
     for (i = 0; i < NSEQ * 16u; i++) {
@@ -1228,7 +1304,7 @@ static const char *const NAME[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", 
 #define GH 100
 enum { PG_HOME, PG_PROJ, PG_NAME, PG_REDUX, PG_DRIVE, PG_EQ, PG_REVERB, PG_DELAY, PG_TAPE, PG_GLOBAL, PG_SCALE, PG_WHEELS, PG_CHAIN, PG_MIXER, PG_ENV, PG_FILT, PG_LFO, PG_ARP, PG_SEQ1, PG_SEQ4 = PG_SEQ1 + 3, NPAGE };
 static const struct { const char *title; uint8_t id[4]; const char *knob[4]; } PAGE[NPAGE] = {
-    {"KEYS", {P_WHEEL, P_MOD, P_VOLUME, P_NONE}, {"BEND", "MOD", "VOLUME", ""}},
+    {"KEYS", {P_WHEEL, P_MOD, P_VOLUME, P_ARPFOL}, {"BEND", "MOD", "VOLUME", "ARP"}},
     {"PROJECTS", {P_PROJ, P_NONE, P_NONE, P_NONE}, {"PROJECT", "", "", ""}},
     {"PROJECT NAME", {P_CURSOR, P_LETTER, P_NONE, P_NONE}, {"PLACE", "LETTER", "", ""}},
     {"BIT + SAMPLE RATE", {P_BITS, P_RATE, P_NONE, P_NONE}, {"BITS", "RATE", "", ""}},
@@ -1363,6 +1439,7 @@ static void value_text(uint32_t id, char *s)
     }
     else if (IS_PEQ(id, 2u)) { v = 30u * (pitch_q16((int32_t)v * 1958) >> 4) >> 12; s = put_u(s, v / 100u); *s++ = '.'; *s++ = (char)('0' + v / 10u % 10u); *s++ = (char)('0' + v % 10u); *s = 0; }
     else if (IS_LFO(id, 2u)) put(s, LW_NAME[v]);
+    else if (id == P_ARPFOL) put(s, v ? "FOLLOW" : "OFF");
     else if (id == P_AMODE) put(s, ARP_MODE[v]);
     else if (id == P_ARATE) put(s, ARP_RATE[v]);
     else if (id == P_ARANGE) put(put_u(s, v), " OCT");
@@ -1544,7 +1621,7 @@ static void draw_reverb(void)                   /* the tail over 6 s: as high as
     int32_t loss = (int32_t)(65536u * 13u / (rv_ms() / 6u + 1u));   /* 6.9 x 50 ms a bar, slowed for the eye */
     cv_rect(8, 92, 224, 1, C_RAIL);
     if (loss > 60000) loss = 60000;
-    knob_line(8, 0, "ALGORITHM", T[par[P_RV_TYPE]], KC[0]);
+    knob_line(8, 0, "TYPE", T[par[P_RV_TYPE]], KC[0]);
     for (x = 8 + par[P_RV_PRE] * 2 / 7; x < 232; x += 4) {   /* (PREDELAY: 36 dots at most) */
         i = (h / 127) >> 8;
         if (i) cv_rect(x, 92 - i, 2, i, KC[0]);
@@ -1636,14 +1713,14 @@ static void draw_arp(void)                      /* the first 16 notes of what is
 {
     static const uint32_t CEG[4] = {0, 1u << 28, 1u << 0 | 1u << 3, 0};
     const volatile uint32_t *set = arp_any(arp_set) ? arp_set : CEG;
-    uint32_t i, r = 0x51F15EEDu, on = par[P_AON];
+    uint32_t i, r = 0x51F15EEDu, on = par[P_AON], k = 0;
     int32_t n[16], last = -1, dir = 1, lo = 999, hi = -1;
     arp_drawn = arp_look();
     knob_line(8, 0, "ARP", on ? "ON" : "OFF", on ? KC[0] : C_SOFT);
     knob_line(232 - text_w(&FONT_S, "SEL: HOLD") - 8 - text_w(&FONT_S, par[P_AHOLD] ? "ON" : "OFF"), 0, "SEL: HOLD", par[P_AHOLD] ? "ON" : "OFF", par[P_AHOLD] ? KC[2] : C_SOFT);
     for (i = 0; i < 16u; i++) {
         r ^= r << 13; r ^= r >> 17; r ^= r << 5;
-        n[i] = arp_next(set, par[P_AMODE], par[P_ARANGE], &last, &dir, r >> 8);
+        n[i] = arp_next(set, par[P_AMODE], par[P_ARANGE], &last, &dir, &k, r >> 8);
         if (n[i] < 0) return;                   /* (let go just now) */
         if (n[i] < lo) lo = n[i];
         if (n[i] > hi) hi = n[i];
@@ -1660,7 +1737,7 @@ static void draw_lfo(void)                      /* two turns of it (a random one
     char s[32], *p = s;
     knob_line(8, 0, "PRESETS", trk_name(), c);
     p = par[P_LSYNC + trk] ? "BPM" : "FREE";
-    knob_line(224 - text_w(&FONT_S, "ALGO") - text_w(&FONT_S, p), 0, "ALGO", p, c);
+    knob_line(224 - text_w(&FONT_S, "SYNC") - text_w(&FONT_S, p), 0, "SYNC", p, c);
     cv_rect(8, 50, 224, 1, C_RAIL);
     for (x = 0; x < 224u; x++) {
         uint32_t i = x / 28u, ph = w >= LW_RANDOM ? x % 28u * 0x09249249u : x % 112u * 0x02492492u;
@@ -1695,7 +1772,7 @@ static void draw_eq(void)                       /* what the bands do together, 3
     int32_t last = 0;
     put_u(put(s, "BAND "), band + 1u);
     knob_line(8, 0, "PRESETS", s, KC[band]);
-    knob_line(224 - text_w(&FONT_S, "ALGO") - text_w(&FONT_S, t), 0, "ALGO", t, KC[band]);
+    knob_line(224 - text_w(&FONT_S, "TYPE") - text_w(&FONT_S, t), 0, "TYPE", t, KC[band]);
     cv_rect(8, 57, 224, 1, C_RAIL);
     for (x = 0; x <= 224u; x += 2u) {
         int32_t db = 0, y;                      /* 256: 3 dB */
@@ -1748,7 +1825,7 @@ static void draw_filter(void)                   /* what passes, 30 Hz to 18 kHz,
     int32_t cut = par[P_CUT + trk], k = filt_k(par[P_RES + trk]), y, last = 0;
     uint16_t c = trk ? KC[trk - 1u] : KC[0];
     knob_line(8, 0, "PRESETS", trk_name(), c);
-    knob_line(224 - text_w(&FONT_S, "ALGO") - text_w(&FONT_S, FT_LONG[type]), 0, "ALGO", FT_LONG[type], c);
+    knob_line(224 - text_w(&FONT_S, "TYPE") - text_w(&FONT_S, FT_LONG[type]), 0, "TYPE", FT_LONG[type], c);
     cv_rect(8, 94, 224, 1, C_RAIL);
     for (x = 0; x <= 224u; x += 2u) {
         uint32_t x2 = pitch_q16(2 * clamp(((int32_t)x * 127 - cut * 224) * 16, -47 * 4096, 47 * 4096));     /* (f / cutoff)^2, Q16: 110.7 semitones over the 127 */
@@ -1761,6 +1838,7 @@ static void draw_filter(void)                   /* what passes, 30 Hz to 18 kHz,
         last = y;
     }
 }
+static uint32_t fol_at;                         /* SCALE page: the loop SEL ticks */
 static void draw_scale(void)                    /* the scale's twelve semitones from the root; the MIDI switches */
 {
     static const char *const T[2] = {"CLOCK", "NOTES"};
@@ -1768,17 +1846,28 @@ static void draw_scale(void)                    /* the scale's twelve semitones 
     uint32_t i;
     put(put(put(s, NAME[par[P_ROOT]]), " "), SCALES[par[P_SCALE]].name);
     if (!par[P_SCALE]) put(s, SCALES[0].name);
-    cv_text(120 - (text_w(&FONT_S, s) >> 1), 0, &FONT_S, s, KC[0]);
+    cv_text(8, 0, &FONT_S, s, KC[0]);
+    {
+        char f[8] = "OFF";
+        if (par[P_ROOTSEQ]) put_u(put(f, "SEQ "), par[P_ROOTSEQ]);
+        knob_line(224 - text_w(&FONT_S, "ROOT") - text_w(&FONT_S, f), 0, "ROOT", f, par[P_ROOTSEQ] ? KC[par[P_ROOTSEQ] - 1u] : C_SOFT);
+    }
     for (i = 0; i < 12u; i++) {
         uint32_t in = SCALES[par[P_SCALE]].mask >> i & 1u;
         cv_rect(18 + 17 * (int32_t)i, 22, 15, 16, !in ? RGB(26, 30, 36) : i ? KC[0] : C_TEXT);
     }
     for (i = 0; i < 2u; i++) {
         uint32_t v = par[P_CLOCK + i];
-        int32_t y = 50 + 24 * (int32_t)i;
+        int32_t y = 44 + 18 * (int32_t)i;
         cv_text(18, y, &FONT_S, T[i], C_SOFT);
         cv_text(84, y, &FONT_S, v & 1u ? "IN ON" : "IN OFF", v & 1u ? KC[2u + i] : C_SOFT);
         cv_text(158, y, &FONT_S, v & 2u ? "OUT ON" : "OUT OFF", v & 2u ? KC[2u + i] : C_SOFT);
+    }
+    cv_text(18, 80, &FONT_S, "FOLLOW", C_SOFT);              /* the loops ROOT moves; PRESETS picks, SEL ticks */
+    for (i = 0; i < NSEQ; i++) {
+        char n[2] = {(char)('1' + i), 0};
+        cv_text(90 + 34 * (int32_t)i, 80, &FONT_S, n, par[P_FOLLOW] >> i & 1u ? KC[i] : RGB(70, 76, 86));
+        if (i == fol_at) cv_rect(88 + 34 * (int32_t)i, 95, 12, 2, C_TEXT);
     }
 }
 static char *put_ms(char *p, uint32_t tenths)   /* 5 ms, 1.2 ms */
@@ -1832,7 +1921,7 @@ static void draw_seq(void)                      /* 16 columns, the last that pla
     seq_line(8, 45, "PRESETS", k ? sound_name(k - 1) : "SINE");
     put(put_u(b, (uint32_t)len), len > 1 ? " STEPS" : " STEP");
     seq_line(8, 63, "SELECT", b);
-    seq_line(224 - text_w(&FONT_S, SPEED[par[P_SPEED1 + s]]) - text_w(&FONT_S, "ALGO"), 63, "ALGO", SPEED[par[P_SPEED1 + s]]);
+    seq_line(224 - text_w(&FONT_S, SPEED[par[P_SPEED1 + s]]) - text_w(&FONT_S, "SPEED"), 63, "SPEED", SPEED[par[P_SPEED1 + s]]);
     if (rec) p = put(p, rec == 2u ? "LIVE REC: PLAY ALONG" : "STEP REC: NOTE OR CHORD");
     else {                                      /* a sixteenth is 15000 / BPM ms */
         tenths = ((uint32_t)iabs(d) / (STEP_U / 100) * 15000u + clock_bpm10() / 2u) / clock_bpm10();
@@ -2024,7 +2113,11 @@ static void knobs_poll(void)
         n *= knob_speed(k, id, n);
         if (id == P_WHEEL) { wheel_set(clamp(midi_bend + n * 256, -8192, 8191)); wheel_ms = fm1_ms; wheel_mine = 1; continue; }
         if (id == P_MOD) { midi_mod = (uint32_t)clamp((int32_t)midi_mod + n * 2, 0, 127); if (par[P_NOTES] & 2u) midi_send(0xB0u | midi_out_ch(), 1, midi_mod); continue; }
-        par[id] = (uint8_t)clamp((id == P_DL_DIV ? (int32_t)div_now() : (int32_t)par[id]) + n, IS_LSYNC(id) ? 1 : par_min(id), par_max(id));
+        {
+            int32_t was = par[id];
+            par[id] = (uint8_t)clamp((id == P_DL_DIV ? (int32_t)div_now() : (int32_t)par[id]) + n, IS_LSYNC(id) ? 1 : par_min(id), par_max(id));
+            if (id == P_ROOT && par[id] != was) root_moved(was);
+        }
         turned |= 1u << k;
     }
 }
@@ -2038,6 +2131,7 @@ static void fx_use(uint32_t at, int on)         /* its tick */
     redraw = 15;
 }
 
+static int32_t oct_moved;                       /* what an OCT button just moved the loop by, while it is down */
 static void app_loop(void)                      /* one pass; it returns, so a browser can run it too */
 {
     uint32_t k, rel, b, sounding;
@@ -2069,6 +2163,7 @@ static void app_loop(void)                      /* one pass; it returns, so a br
         sq_edits++; redraw |= 16u;
     } else if (b & (1u << BTN_SEL) && ON_SEQ) { asking = Q_COPY; ask_to = (sq_sel + 1u) % NSEQ; sq_edits++; }
     if (page == PG_CHAIN && b & (1u << BTN_SEL)) { for (k = 0; k < FX_ALL; k++) par[P_CHAIN + k] = (uint8_t)k; par[P_USE] = USE_INIT; redraw = 15; }
+    if (page == PG_SCALE && b & (1u << BTN_SEL)) { par[P_FOLLOW] ^= (uint8_t)(1u << fol_at); redraw |= 16u; }
     if (page == PG_CHAIN && b & (1u << BTN_EDIT)) fx_use(fx_at, !val(P_FXUSE));
     if (page == PG_NAME) {
         for (; type_r != type_w; type_r++) { if (!asking) name_type(type_q[type_r & 7u]); redraw = 15; }
@@ -2091,12 +2186,23 @@ static void app_loop(void)                      /* one pass; it returns, so a br
             page = PG_HOME; page_drawn = ~0u;
         }
     }
-    if (b & 3u && (fm1_in.buttons & 3u) == 3u) { mk_panic(); }              /* OCT- and OCT+ together */
-    else {
+    if (!(fm1_in.buttons & 3u)) oct_moved = 0;
+    if (b & 3u && (fm1_in.buttons & 3u) == 3u) {                             /* OCT- and OCT+ together */
+        if (oct_moved) sq_octave(sq_sel, -oct_moved);       /* (the first of the two had moved the loop) */
+        oct_moved = 0; mk_panic();
+    }
+    else if (ON_SEQ && !rec && !asking) {       /* the loop shown, an octave */
+        int32_t d = (b & (1u << BTN_OCT_UP) ? 12 : 0) - (b & (1u << BTN_OCT_DOWN) ? 12 : 0);
+        if (d) {
+            int ok = sq_octave(sq_sel, d);
+            oct_moved = ok ? d : 0;
+            say(!ok ? "NO MORE OCTAVES" : d > 0 ? "LOOP OCTAVE UP" : "LOOP OCTAVE DOWN");
+        }
+    } else {
         if (b & (1u << BTN_OCT_DOWN) && octave > -2) octave--;
         if (b & (1u << BTN_OCT_UP) && octave < 2) octave++;
     }
-    if (b & (1u << BTN_HOME)) page = page == PG_NAME ? name_from : page == PG_HOME ? PG_PROJ : page == PG_PROJ ? PG_MIXER : PG_HOME;
+    if (b & (1u << BTN_HOME)) page = page == PG_NAME ? name_from : page == PG_MIXER ? PG_PROJ : page == PG_PROJ ? PG_HOME : PG_MIXER;
     if (page == PG_PROJ && page_drawn != PG_PROJ) proj_at = proj_line(proj_now);
     if (b & (1u << BTN_FX)) {                  /* in the order of the sound */
         uint32_t at;
@@ -2154,6 +2260,7 @@ static void app_loop(void)                      /* one pass; it returns, so a br
     }
     if (n && (page == PG_ENV || page == PG_FILT || page == PG_LFO)) { trk = (uint32_t)clamp((int32_t)trk + (n > 0 ? 1 : -1), 0, NSEQ); redraw = 15; }
     if (n && page == PG_EQ) { band = (uint32_t)clamp((int32_t)band + (n > 0 ? 1 : -1), 0, EQ_BANDS - 1); redraw = 15; }
+    if (n && page == PG_SCALE) { fol_at = (uint32_t)clamp((int32_t)fol_at + (n > 0 ? 1 : -1), 0, NSEQ - 1); redraw |= 16u; }
     if (n && page == PG_CHAIN) { fx_at = (uint32_t)clamp((int32_t)fx_at + (n > 0 ? 1 : -1), 0, FX_ALL - 1); redraw = 15; }
     if (n && page == PG_PROJ && !asking) { proj_at = clamp(proj_at + (n > 0 ? 1 : -1), 0, proj_last()); redraw = 15; }
     if (n && ON_SEQ) {
@@ -2170,6 +2277,7 @@ static void app_loop(void)                      /* one pass; it returns, so a br
         if (ON_SEQ) { par[P_SPEED1 + sq_sel] = (uint8_t)clamp(par[P_SPEED1 + sq_sel] + (n > 0 ? 1 : -1), 0, 3); sq_edits++; }
         if (page == PG_FILT) { par[P_FTYPE + trk] = (uint8_t)clamp(par[P_FTYPE + trk] + (n > 0 ? 1 : -1), 0, FT_TYPES - 1); redraw |= 1u; }
         if (page == PG_LFO) { if (n < 0) par[P_LSYNC + trk] = 0; else if (!par[P_LSYNC + trk]) par[P_LSYNC + trk] = 6; redraw |= 1u; }        /* (a half) */
+        if (page == PG_SCALE) { par[P_ROOTSEQ] = (uint8_t)clamp(par[P_ROOTSEQ] + (n > 0 ? 1 : -1), 0, NSEQ); seq_delta = 0; redraw |= 16u; }
         if (page == PG_ARP) { par[P_AMODE] = (uint8_t)clamp(par[P_AMODE] + (n > 0 ? 1 : -1), 0, AM_ALL - 1); redraw |= 1u; }
         if (page == PG_EQ) { volatile uint8_t *t = &par[P_PEQ + 4u * band + 3u]; *t = (uint8_t)clamp(*t + (n > 0 ? 1 : -1), 0, EQ_TYPES - 1); redraw |= 16u; }
         if (page == PG_REVERB) { par[P_RV_TYPE] = (uint8_t)clamp(par[P_RV_TYPE] + (n > 0 ? 1 : -1), 0, RV_TYPES - 1); redraw |= 3u; }
@@ -2217,8 +2325,9 @@ static void app_loop(void)                      /* one pass; it returns, so a br
             }
         }
 
-    for (k = 0, rel = 0, sounding = 0; k < NV; k++) {                       /* the lights: the notes held, in this octave */
+    for (k = 0, rel = 0, sounding = 0; k < NV; k++) {                       /* the lights: what sounds (transposed: its pitch), in this octave */
         int32_t key = (int32_t)voice[k].note - (int32_t)KEY0 - 12 * octave;
+        if (key >= 27 && key - key_off() < 27) key -= 12;       /* (moved past the last key: an octave down, so it shows) */
         if (voice[k].env || voice[k].gate) sounding = 1;
         if (voice[k].gate && key >= 0 && key < 27) rel |= 1u << key;
     }
@@ -2232,7 +2341,7 @@ static void app_loop(void)                      /* one pass; it returns, so a br
         if (ON_SEQ) on |= 1u << BTN_REC | 1u << BTN_SEL | 1u << BTN_EDIT;
         if (page == PG_PROJ) on |= 1u << BTN_SEL | (proj_at ? 1u << BTN_EDIT : 0u);
         if (page == PG_NAME) on |= 1u << BTN_EDIT;
-        if (page == PG_ARP) on |= 1u << BTN_SEL;
+        if (page == PG_ARP || page == PG_SCALE) on |= 1u << BTN_SEL;
         if (par[P_AON] && !slow) on &= ~(1u << BTN_ARP);
         if (page == PG_CHAIN) on |= 1u << BTN_SEL | 1u << BTN_EDIT;
         if (asking) on = 3u;                    /* no and yes */
