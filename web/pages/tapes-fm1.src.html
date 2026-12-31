@@ -217,7 +217,7 @@ $('send').onclick=()=>work('Preparo i campioni…',async()=>{
     items.splice(items.indexOf(it),1);it.row.remove();
   }
   await dev.done();
-  return (all.length>1?'I campioni sono':'Il campione è')+" nell'FM-1. "+(all.length>1?'Li':'Lo')+" trovi girando PRESETS, nella prima pagina di HOME o in una sequenza.";
+  return (all.length>1?'I campioni sono':'Il campione è')+" nell'FM-1. "+(all.length>1?'Li':'Lo')+" trovi girando PRESETS, nella pagina del suono (HOME) o in una sequenza.";
 });
 $('files').onchange=async e=>{$('msg').className='msg';say('');const l=[...e.target.files];for(const f of l)await add(f);e.target.value='';};
 $('drop').ondragover=e=>{e.preventDefault();$('drop').classList.add('over');};
