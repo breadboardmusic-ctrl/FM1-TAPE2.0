@@ -1172,7 +1172,7 @@ static int project_load(int32_t i)              /* the loops stand still; -1: IN
 static int project_save(uint32_t i, const char *name)
 {
     static const uint8_t moved = SAVE_VER;
-    uint32_t k, top = 0;
+    uint32_t k, top = 0, before = clean;
     int rc;
     if (i >= NBLOB) return -1;
     for (k = 0; k < NBLOB; k++) if (proj[k].stamp > top) top = proj[k].stamp;
@@ -1181,7 +1181,13 @@ static int project_save(uint32_t i, const char *name)
     store.stamp = top + 1u;
     store.octave = (int8_t)octave;
     rc = blob_save(i, &store, sizeof store);
-    if (rc) { proj[i].stamp = 0; clean = ~clean; proj_now = -1; return rc; }           /* (the sector was erased: what was in it is gone) */
+    if (rc) {                                   /* what was there is gone if the erase got through, else not */
+        clean = before;
+        if (!project_read(i)) return rc;
+        proj[i].stamp = 0;
+        if (proj_now == (int32_t)i) { proj_now = -1; clean = ~project_sum(); }
+        return rc;
+    }
     proj[i].stamp = store.stamp;
     memcpy(proj[i].name, store.name, sizeof proj[i].name);
     proj_now = (int32_t)i;
@@ -1191,10 +1197,10 @@ static int project_save(uint32_t i, const char *name)
 static int project_delete(uint32_t i)
 {
     static const uint8_t none = 0;
-    if (i >= NBLOB) return -1;
+    if (i >= NBLOB || (blob_save(i, &none, 1) && !project_read(i))) return -1;           /* (it is still there, and stays in the list) */
     proj[i].stamp = 0;
     if (proj_now == (int32_t)i) { proj_now = -1; clean = ~project_sum(); }              /* the music stays, saved nowhere */
-    return blob_save(i, &none, 1);
+    return 0;
 }
 static void load_all(void)                      /* at power-on */
 {
