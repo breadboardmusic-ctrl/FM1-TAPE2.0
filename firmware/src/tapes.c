@@ -695,7 +695,7 @@ static void voices_render(void)
                 if (v < NV && !voice[v].gate && !voice[v].arp) voice[v].rising = 0;
             }
             z = voice[v].z; env = voice[v].env; peak = v < NV ? voice[v].peak : (int32_t)(107u * 132104u);
-            up = (peak >> 15) * (int32_t)(ATT_INC[ep[0]] >> 9);
+            up = (int32_t)(((int64_t)peak * ATT_INC[ep[0]]) >> 24);
             a = (env >> 7) * 39;                /* 2^24 -> 20000 x 256: a full note peaks at 10000 */
             if (voice[v].rising == 1u && env == peak && ep[2] < 127u) voice[v].rising = 2;
             if (voice[v].rising == 2u) {        /* DECAY: exponential, to SUSTAIN (and with it, when its knob goes up) */
