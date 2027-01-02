@@ -935,6 +935,8 @@ static void live_off(uint32_t note)             /* let go: how long it was, in s
             sq_edits++;
         }
 }
+/* the notes held end here: REC or the arpeggio is turned, or another project comes in */
+static void live_end(void) { uint32_t i; for (i = 0; i < NV; i++) if (live[i].st) live_off(live[i].note); }
 static void rec_off(uint32_t note)              /* the last one let go: the next step */
 {
     uint32_t i;
@@ -965,6 +967,7 @@ static void arp_clear(void) { uint32_t k; for (k = 0; k < 4u; k++) arp_set[k] = 
 static void arp_turn(uint32_t on)               /* the notes held go over to it */
 {
     uint32_t v;
+    live_end();
     arp_clear();
     if (on) for (v = 0; v < NV; v++) if (voice[v].gate && !voice[v].arp && !voice[v].bus) { arp_key(1, voice[v].note, 100); voice[v].gate = 0; }
     par[P_AON] = on != 0;
@@ -1031,6 +1034,7 @@ static void play_poll(uint32_t drawing)
         }
     midi_poll(drawing);
     for (; arp_er != arp_ew; arp_er++) if (rec == 2u) { if (arp_ev[arp_er & 15u].on) live_on(arp_ev[arp_er & 15u].note); else live_off(arp_ev[arp_er & 15u].note); }
+    if (rec != 2u) live_end();
     while (mo_er != mo_ew) {                    /* what the loops and the clock left to send */
         uint32_t r = mo_er & 255u;
         midi_send(mo_ev[r][0], mo_ev[r][1], mo_ev[r][2]);
@@ -1146,6 +1150,7 @@ static void env_from_old(void)                  /* to 1.4 one envelope for every
 static int project_load(int32_t i)              /* the loops stand still; -1: INIT */
 {
     uint32_t k, c = par[P_CLOCK], n = par[P_NOTES];
+    live_end();                                 /* (a key still held: its step is another song's in a moment) */
     if (i >= 0) {
         if (project_read((uint32_t)i)) return -1;
         project_unpack(store.par, store.npar, store.step[0][0]);
