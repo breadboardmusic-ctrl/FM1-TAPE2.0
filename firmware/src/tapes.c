@@ -49,6 +49,8 @@ static void app_idle(void);
 static void clock_rt(uint32_t st);
 #define MIDI_RT_HOOK(st) clock_rt(st)           /* clock and transport as they arrive: kit_clock.h */
 #define LCD_IDLE app_idle                       /* the keys and MIDI go on while the screen's DMA runs */
+static void ota_back(int rc);
+#define OTA_BACK(rc) ota_back(rc)               /* an update that came to nothing */
 #include "platform.c"
 #ifndef SAVED_TEXT
 #define SAVED_TEXT "SAVED"
@@ -1996,6 +1998,13 @@ static void samples_start(void)
     keys_was = fm1_in.notes;
     lcd_fill(0, 0, 240, 240, C_BG);
     splash = 0; page = PG_HOME; page_drawn = ~0u;
+}
+static void ota_back(int rc)                    /* its messages are on the screen, and notes may have ended meanwhile */
+{
+    mk_panic();
+    lcd_fill(0, 0, 240, 240, C_BG);
+    splash = 0; page_drawn = ~0u;
+    say(rc == 1 ? "DRY RUN OK" : "UPDATE FAILED");
 }
 #endif
 static uint32_t wheel_ms, wheel_mine;           /* BEND was turned here, not by a wheel over MIDI: it goes back like one let go */

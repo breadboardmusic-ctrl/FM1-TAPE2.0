@@ -413,8 +413,15 @@ static void platform_poll(void)
     ota_service();
     if (usb.ota_req) {
         usb.ota_req = 0;
-        if (flash_ok)
-            ota_session();                      /* returns only if nothing was committed */
+        if (flash_ok) {
+            int rc = ota_session();             /* returns only if nothing was committed */
+            midi_in_drop();
+#ifdef OTA_BACK
+            OTA_BACK(rc);
+#else
+            (void)rc;
+#endif
+        }
     }
     if (usb.uboot_req) {
         fm1_audio_stop();
