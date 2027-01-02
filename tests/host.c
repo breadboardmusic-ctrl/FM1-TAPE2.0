@@ -162,7 +162,8 @@ static int host_kept(int rc) { if (!rc) host_store(1); return rc; }
 static int settings_load(void *p, uint32_t n) { host_store(0); return host_load(host_set, SECTOR_MAX, p, n); }
 static int settings_save(const void *p, uint32_t n) { return host_kept(host_save(host_set, SECTOR_MAX, p, n, "settings", 0)); }
 static int blob_load(uint32_t i, void *p, uint32_t n) { host_store(0); return i < NBLOB ? host_load(host_blob[i], SECTOR_MAX, p, n) : -1; }
-static int blob_save(uint32_t i, const void *p, uint32_t n) { return i < NBLOB ? host_kept(host_save(host_blob[i], SECTOR_MAX, p, n, "blob", i)) : -1; }
+static int host_bad_flash;                      /* a test sets it: no save gets through */
+static int blob_save(uint32_t i, const void *p, uint32_t n) { return i < NBLOB && !host_bad_flash ? host_kept(host_save(host_blob[i], SECTOR_MAX, p, n, "blob", i)) : -1; }
 static int slot_load(uint32_t i, void *p, uint32_t n) { return i < NSLOT ? host_load(host_slot[i], SLOT_MAX, p, n) : -1; }
 static int slot_save(uint32_t i, const void *p, uint32_t n) { return i < NSLOT ? host_save(host_slot[i], SLOT_MAX, p, n, "slot", i) : -1; }
 
@@ -218,6 +219,7 @@ static int ota_wire_send(const uint8_t *p, uint32_t n)
 #endif
 static uint8_t mq[64][4];                       /* status, data 1, data 2, source (1 USB, 2 TRS) */
 static uint32_t mq_w, mq_r;
+static void midi_in_drop(void) { mq_r = mq_w; }
 static int midi_get(uint8_t *st, uint8_t *d1, uint8_t *d2)
 {
     int src;

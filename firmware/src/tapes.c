@@ -49,6 +49,8 @@ static void app_idle(void);
 static void clock_rt(uint32_t st);
 #define MIDI_RT_HOOK(st) clock_rt(st)           /* clock and transport as they arrive: kit_clock.h */
 #define LCD_IDLE app_idle                       /* the keys and MIDI go on while the screen's DMA runs */
+static void ota_back(int rc);
+#define OTA_BACK(rc) ota_back(rc)               /* an update that came to nothing */
 #include "platform.c"
 #ifndef SAVED_TEXT
 #define SAVED_TEXT "SAVED"
@@ -693,7 +695,7 @@ static void voices_render(void)
                 if (v < NV && !voice[v].gate && !voice[v].arp) voice[v].rising = 0;
             }
             z = voice[v].z; env = voice[v].env; peak = v < NV ? voice[v].peak : (int32_t)(107u * 132104u);
-            up = (peak >> 15) * (int32_t)(ATT_INC[ep[0]] >> 9);
+            up = (int32_t)(((int64_t)peak * ATT_INC[ep[0]]) >> 24);
             a = (env >> 7) * 39;                /* 2^24 -> 20000 x 256: a full note peaks at 10000 */
             if (voice[v].rising == 1u && env == peak && ep[2] < 127u) voice[v].rising = 2;
             if (voice[v].rising == 2u) {        /* DECAY: exponential, to SUSTAIN (and with it, when its knob goes up) */
@@ -933,6 +935,8 @@ static void live_off(uint32_t note)             /* let go: how long it was, in s
             sq_edits++;
         }
 }
+/* the notes held end here: REC or the arpeggio is turned, or another project comes in */
+static void live_end(void) { uint32_t i; for (i = 0; i < NV; i++) if (live[i].st) live_off(live[i].note); }
 static void rec_off(uint32_t note)              /* the last one let go: the next step */
 {
     uint32_t i;
@@ -963,6 +967,7 @@ static void arp_clear(void) { uint32_t k; for (k = 0; k < 4u; k++) arp_set[k] = 
 static void arp_turn(uint32_t on)               /* the notes held go over to it */
 {
     uint32_t v;
+    live_end();
     arp_clear();
     if (on) for (v = 0; v < NV; v++) if (voice[v].gate && !voice[v].arp && !voice[v].bus) { arp_key(1, voice[v].note, 100); voice[v].gate = 0; }
     par[P_AON] = on != 0;
@@ -1029,6 +1034,7 @@ static void play_poll(uint32_t drawing)
         }
     midi_poll(drawing);
     for (; arp_er != arp_ew; arp_er++) if (rec == 2u) { if (arp_ev[arp_er & 15u].on) live_on(arp_ev[arp_er & 15u].note); else live_off(arp_ev[arp_er & 15u].note); }
+    if (rec != 2u) live_end();
     while (mo_er != mo_ew) {                    /* what the loops and the clock left to send */
         uint32_t r = mo_er & 255u;
         midi_send(mo_ev[r][0], mo_ev[r][1], mo_ev[r][2]);
@@ -1144,6 +1150,7 @@ static void env_from_old(void)                  /* to 1.4 one envelope for every
 static int project_load(int32_t i)              /* the loops stand still; -1: INIT */
 {
     uint32_t k, c = par[P_CLOCK], n = par[P_NOTES];
+    live_end();                                 /* (a key still held: its step is another song's in a moment) */
     if (i >= 0) {
         if (project_read((uint32_t)i)) return -1;
         project_unpack(store.par, store.npar, store.step[0][0]);
@@ -1165,7 +1172,7 @@ static int project_load(int32_t i)              /* the loops stand still; -1: IN
 static int project_save(uint32_t i, const char *name)
 {
     static const uint8_t moved = SAVE_VER;
-    uint32_t k, top = 0;
+    uint32_t k, top = 0, before = clean;
     int rc;
     if (i >= NBLOB) return -1;
     for (k = 0; k < NBLOB; k++) if (proj[k].stamp > top) top = proj[k].stamp;
@@ -1174,7 +1181,13 @@ static int project_save(uint32_t i, const char *name)
     store.stamp = top + 1u;
     store.octave = (int8_t)octave;
     rc = blob_save(i, &store, sizeof store);
-    if (rc) { proj[i].stamp = 0; clean = ~clean; proj_now = -1; return rc; }           /* (the sector was erased: what was in it is gone) */
+    if (rc) {                                   /* what was there is gone if the erase got through, else not */
+        clean = before;
+        if (!project_read(i)) return rc;
+        proj[i].stamp = 0;
+        if (proj_now == (int32_t)i) { proj_now = -1; clean = ~project_sum(); }
+        return rc;
+    }
     proj[i].stamp = store.stamp;
     memcpy(proj[i].name, store.name, sizeof proj[i].name);
     proj_now = (int32_t)i;
@@ -1184,10 +1197,10 @@ static int project_save(uint32_t i, const char *name)
 static int project_delete(uint32_t i)
 {
     static const uint8_t none = 0;
-    if (i >= NBLOB) return -1;
+    if (i >= NBLOB || (blob_save(i, &none, 1) && !project_read(i))) return -1;           /* (it is still there, and stays in the list) */
     proj[i].stamp = 0;
     if (proj_now == (int32_t)i) { proj_now = -1; clean = ~project_sum(); }              /* the music stays, saved nowhere */
-    return blob_save(i, &none, 1);
+    return 0;
 }
 static void load_all(void)                      /* at power-on */
 {
@@ -1976,10 +1989,14 @@ static int splash_poll(void)                    /* 1 while it shows */
 
 /* sample_usb.h: the page writes to the flash; then the HOME page: PRESETS has the new list */
 #ifndef DINGHY_WEB
+static uint16_t snd_kept[1u + NSEQ];            /* the sounds chosen, by name: the new list may have them at other places */
+static uint32_t kept_clean;
 static void samples_stop(void)
 {
     uint32_t s, t0;
     mk_panic();
+    kept_clean = !project_changed();            /* (and the names are in store) */
+    memcpy(snd_kept, store.snd, sizeof snd_kept);
     saving = deleting = asking = rec = naming = 0; rec_n = 0; loading = 0;
     smp_mute = 1;
     for (s = mute_seen, t0 = fm1_ms; mute_seen - s < 3u && fm1_ms - t0 < 100u;) SMP_WAIT();
@@ -1989,13 +2006,21 @@ static void samples_stop(void)
 }
 static void samples_start(void)
 {
-    if (par[P_SND] > par_max(P_SND)) par[P_SND] = (uint8_t)par_max(P_SND);
-    if (!sound_n()) par[P_SRC] = 0;
-    for (uint32_t s = 0; s < NSEQ; s++) if (par[P_SEQSND1 + s] > sound_n()) par[P_SEQSND1 + s] = 0;
+    uint32_t s = snd_find(snd_kept[0]), all = s != 0;
+    if (s) par[P_SND] = (uint8_t)(s - 1u); else { par[P_SND] = 0; par[P_SRC] = 0; }         /* (one that is gone: the sine) */
+    for (s = 0; s < NSEQ; s++) { par[P_SEQSND1 + s] = (uint8_t)snd_find(snd_kept[1u + s]); all &= par[P_SEQSND1 + s] || !snd_kept[1u + s]; }
+    if (kept_clean && all) clean = project_sum();
     smp_mute = 0;
     keys_was = fm1_in.notes;
     lcd_fill(0, 0, 240, 240, C_BG);
     splash = 0; page = PG_HOME; page_drawn = ~0u;
+}
+static void ota_back(int rc)                    /* its messages are on the screen, and notes may have ended meanwhile */
+{
+    mk_panic();
+    lcd_fill(0, 0, 240, 240, C_BG);
+    splash = 0; page_drawn = ~0u;
+    say(rc == 1 ? "DRY RUN OK" : "UPDATE FAILED");
 }
 #endif
 static uint32_t wheel_ms, wheel_mine;           /* BEND was turned here, not by a wheel over MIDI: it goes back like one let go */
@@ -2296,6 +2321,6 @@ static void app_main(void)
     for (;;) {
         int wait = samples_poll();
         platform_poll();
-        if (!wait) app_loop();
+        if (wait) midi_in_drop(); else app_loop();         /* (a clock that nobody reads would hold up the samples) */
     }
 }

@@ -23,6 +23,7 @@ static void recovery_poll(void)
 static void recovery_step(void)
 {
     recovery_poll();
+    midi_in_drop();                          /* (no instrument here: a DAW's clock must not fill the ring) */
     usb_retry(fm1_ms);
     if (usb.uboot_req) {
         usb_detach();

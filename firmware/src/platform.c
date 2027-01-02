@@ -159,6 +159,7 @@ static void ota_idle(void)
 {
     fm1_wdt_feed();
     if (recovery_active) recovery_poll();
+    if (midi_in_full()) midi_in_drop();         /* (nobody plays them now, and the package comes in behind them) */
 }
 static int ota_in_area(uint32_t off, uint32_t n) { return FL_IN(off, n, OTA_AREA, OTA_AREA + OTA_AREA_LEN); }
 static int ota_erase(uint32_t off)
@@ -412,8 +413,15 @@ static void platform_poll(void)
     ota_service();
     if (usb.ota_req) {
         usb.ota_req = 0;
-        if (flash_ok)
-            ota_session();                      /* returns only if nothing was committed */
+        if (flash_ok) {
+            int rc = ota_session();             /* returns only if nothing was committed */
+            midi_in_drop();
+#ifdef OTA_BACK
+            OTA_BACK(rc);
+#else
+            (void)rc;
+#endif
+        }
     }
     if (usb.uboot_req) {
         fm1_audio_stop();
@@ -475,6 +483,7 @@ void fm1_cstart(void)
     fm1_mailbox_clear();
     fm1_guard_enable(FM1_GUARD_STACK | FM1_GUARD_WRITE | FM1_GUARD_BUS | FM1_GUARD_PC);
     fm1_boot.p3_rst = (uint8_t)p3;
+    fm1_lcd_hw_init();                          /* before the OCT- check: the backlight's pin (PA2) also turns the keys on */
     if (boot_mode == BOOT_RECOVERY || recovery_key())
         recovery_main();                        /* OCT- at power-on: the USB rescue */
 #if BOARD_SMK37
