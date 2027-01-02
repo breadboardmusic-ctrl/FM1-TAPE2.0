@@ -1983,10 +1983,14 @@ static int splash_poll(void)                    /* 1 while it shows */
 
 /* sample_usb.h: the page writes to the flash; then the HOME page: PRESETS has the new list */
 #ifndef DINGHY_WEB
+static uint16_t snd_kept[1u + NSEQ];            /* the sounds chosen, by name: the new list may have them at other places */
+static uint32_t kept_clean;
 static void samples_stop(void)
 {
     uint32_t s, t0;
     mk_panic();
+    kept_clean = !project_changed();            /* (and the names are in store) */
+    memcpy(snd_kept, store.snd, sizeof snd_kept);
     saving = deleting = asking = rec = naming = 0; rec_n = 0; loading = 0;
     smp_mute = 1;
     for (s = mute_seen, t0 = fm1_ms; mute_seen - s < 3u && fm1_ms - t0 < 100u;) SMP_WAIT();
@@ -1996,9 +2000,10 @@ static void samples_stop(void)
 }
 static void samples_start(void)
 {
-    if (par[P_SND] > par_max(P_SND)) par[P_SND] = (uint8_t)par_max(P_SND);
-    if (!sound_n()) par[P_SRC] = 0;
-    for (uint32_t s = 0; s < NSEQ; s++) if (par[P_SEQSND1 + s] > sound_n()) par[P_SEQSND1 + s] = 0;
+    uint32_t s = snd_find(snd_kept[0]), all = s != 0;
+    if (s) par[P_SND] = (uint8_t)(s - 1u); else { par[P_SND] = 0; par[P_SRC] = 0; }         /* (one that is gone: the sine) */
+    for (s = 0; s < NSEQ; s++) { par[P_SEQSND1 + s] = (uint8_t)snd_find(snd_kept[1u + s]); all &= par[P_SEQSND1 + s] || !snd_kept[1u + s]; }
+    if (kept_clean && all) clean = project_sum();
     smp_mute = 0;
     keys_was = fm1_in.notes;
     lcd_fill(0, 0, 240, 240, C_BG);
