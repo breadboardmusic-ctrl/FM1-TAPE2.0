@@ -272,8 +272,11 @@ static const uint8_t STR1[] = {42, 3, 'H', 0, 0xFC, 0, 'g', 0, 'e', 0, 'l', 0, '
 #ifdef FELUCCA_LOADER
 static const uint8_t STR2[] = {30, 3, 'F', 0, 'e', 0, 'l', 0, 'u', 0, 'c', 0, 'c', 0, 'a', 0, ' ', 0, 'U', 0, 'p', 0,
                                'd', 0, 'a', 0, 't', 0, 'e', 0};
-#else
-static const uint8_t STR2[] = {16, 3, 'F', 0, 'e', 0, 'l', 0, 'u', 0, 'c', 0, 'c', 0, 'a', 0};
+#elif BOARD_SMK37
+static const uint8_t STR2[] = {26, 3, 'T', 0, 'A', 0, 'P', 0, 'E', 0, 'S', 0, ' ', 0, 'S', 0, 'M', 0, 'K', 0,
+                               '-', 0, '3', 0, '7', 0};
+#else                       /* keep "FM-1" in it: the installers look for the instrument by this name, in the rescue too */
+static const uint8_t STR2[] = {22, 3, 'T', 0, 'A', 0, 'P', 0, 'E', 0, 'S', 0, ' ', 0, 'F', 0, 'M', 0, '-', 0, '1', 0};
 #endif
 
 static int get_desc(uint32_t wvalue, const uint8_t **d, uint16_t *l)

@@ -55,6 +55,12 @@ int main(void)
     uint32_t i, got = 0, n;
     usb.config = 1;
 
+    {                                           /* the installers pick the MIDI port by its name: no FM-1 in it, no update */
+        char name[32] = "";
+        for (i = 2; i < sizeof STR2; i += 2u) name[i / 2u - 1u] = (char)STR2[i];
+        CHECK(STR2[0] == sizeof STR2 && strstr(name, "FM-1"), "the USB name has FM-1 in it (%s)", name);
+    }
+
     for (i = 0; i < 100u; i++) { host_note(1, i); host_note(0, i); }
     for (i = 0; i < 1000u; i++) {
         poll_usb();
