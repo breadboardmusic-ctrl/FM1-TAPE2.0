@@ -50,6 +50,7 @@ static void lcd_blit(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint1
 /* ---- MIDI: in from the page, out to it */
 static uint8_t mq[256][3];
 static uint32_t mq_w, mq_r, mo[64], mo_w, mo_r;
+static void midi_in_drop(void) { mq_r = mq_w; }
 static int midi_get(uint8_t *st, uint8_t *d1, uint8_t *d2)
 {
     if (mq_r == mq_w) return 0;

@@ -2296,6 +2296,6 @@ static void app_main(void)
     for (;;) {
         int wait = samples_poll();
         platform_poll();
-        if (!wait) app_loop();
+        if (wait) midi_in_drop(); else app_loop();         /* (a clock that nobody reads would hold up the samples) */
     }
 }

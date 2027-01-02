@@ -775,11 +775,17 @@ static void midi_in_event(uint32_t pkt)
  * shares the ring and cannot wait. The update loader never drains the ring: no back-pressure there.
  * (After Felucca 1.0.) */
 #define EP1_ROOM (16u + 8u)
+/* SysEx comes in the same packets: whoever waits for one (an update, samples) must not let the ring fill, or a DAW's clock
+ * alone stops it in a second. midi_in_drop, from the main loop, empties it */
+#ifndef FELUCCA_LOADER
+static int midi_in_full(void) { return MQ - (mi_w - mi_r) < EP1_ROOM; }
+static void midi_in_drop(void) { mi_r = mi_w; }
+#endif
 static int ep1_take(const uint8_t *b, uint32_t n)
 {
     uint32_t i;
 #ifndef FELUCCA_LOADER
-    if (MQ - (mi_w - mi_r) < EP1_ROOM)
+    if (midi_in_full())
         return 0;
 #endif
     for (i = 0; i + 3u < n; i += 4u)

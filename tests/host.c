@@ -218,6 +218,7 @@ static int ota_wire_send(const uint8_t *p, uint32_t n)
 #endif
 static uint8_t mq[64][4];                       /* status, data 1, data 2, source (1 USB, 2 TRS) */
 static uint32_t mq_w, mq_r;
+static void midi_in_drop(void) { mq_r = mq_w; }
 static int midi_get(uint8_t *st, uint8_t *d1, uint8_t *d2)
 {
     int src;
